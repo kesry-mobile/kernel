@@ -41,7 +41,7 @@
 
 /*-----------static function declearation----------------*/
 static int mtk_btif_probe(struct platform_device *pdev);
-static int mtk_btif_remove(struct platform_device *pdev);
+static void mtk_btif_remove(struct platform_device *pdev);
 static int mtk_btif_suspend(struct platform_device *pdev, pm_message_t state);
 static int mtk_btif_resume(struct platform_device *pdev);
 static int mtk_btif_drv_resume(struct device *dev);
@@ -247,13 +247,12 @@ static int mtk_btif_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_btif_remove(struct platform_device *pdev)
+static void mtk_btif_remove(struct platform_device *pdev)
 {
 /*Chaozhong: ToDo: to be implement*/
 	BTIF_INFO_FUNC("DO BTIF REMOVE\n");
 	platform_set_drvdata(pdev, NULL);
 	g_btif[0].private_data = NULL;
-	return 0;
 }
 
 int _btif_suspend(p_mtk_btif p_btif)
@@ -878,7 +877,19 @@ static ssize_t driver_flag_set(struct device_driver *drv,
 	return count;
 }
 
-static DRIVER_ATTR(flag, S_IRUGO | S_IWUSR, driver_flag_read, driver_flag_set);
+/* 主线已移除 DRIVER_ATTR 宏，改用 DRIVER_ATTR_RW（需要 flag_show/flag_store） */
+static ssize_t flag_show(struct device_driver *drv, char *buf)
+{
+	return driver_flag_read(drv, buf);
+}
+
+static ssize_t flag_store(struct device_driver *drv, const char *buf,
+			  size_t count)
+{
+	return driver_flag_set(drv, buf, count);
+}
+
+static DRIVER_ATTR_RW(flag);
 
 /*-----------End of platform bus related operation APIs------------*/
 

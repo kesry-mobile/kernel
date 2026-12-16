@@ -2736,13 +2736,21 @@ UINT_32 kalGetTxPendingCmdCount(IN P_GLUE_INFO_T prGlueInfo)
 
 /* static struct timer_list tickfn; */
 
+/* 主线 timer_list 回调签名变了：用 trampoline 转发到原厂 kalTimeoutHandler(ULONG) */
+static void kalTimerTrampoline(struct timer_list *t)
+{
+	P_GLUE_INFO_T prGlueInfo = from_timer(prGlueInfo, t, tickfn);
+
+	kalTimeoutHandler((ULONG) prGlueInfo);
+}
+
 VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, IN PVOID prTimerHandler)
 {
 
 	ASSERT(prGlueInfo);
 
-	init_timer(&(prGlueInfo->tickfn));
-	prGlueInfo->tickfn.function = prTimerHandler;
+	(void) prTimerHandler;
+	timer_setup(&(prGlueInfo->tickfn), kalTimerTrampoline, 0);
 	prGlueInfo->tickfn.data = (ULONG) prGlueInfo;
 }
 

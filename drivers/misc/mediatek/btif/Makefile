@@ -20,6 +20,8 @@ ifneq ($(KERNELRELEASE),)
 	subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 	subdir-ccflags-y += -I$(srctree)/arch/arm/mach-$(MTK_PLATFORM)/include/mach
 	subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
+	subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/compat
+	subdir-ccflags-y += -include $(srctree)/drivers/misc/mediatek/compat/wmt_compat.h
 
     obj-y += common/
 

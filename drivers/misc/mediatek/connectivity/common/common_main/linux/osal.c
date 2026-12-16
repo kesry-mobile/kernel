@@ -613,13 +613,23 @@ INT32 osal_test_and_set_bit(UINT32 bitOffset, P_OSAL_BIT_OP_VAR pData)
   *
 */
 
+/* 主线 timer_list 回调签名是 void (*)(struct timer_list *)，这里做一层转发，
+ * 保留原厂 P_TIMEOUT_HANDLER (ULONG data) 回调不改。
+ */
+static void osal_timer_trampoline(struct timer_list *timer)
+{
+	P_OSAL_TIMER pTimer = from_timer(pTimer, timer, timer);
+
+	if (pTimer->timeoutHandler)
+		pTimer->timeoutHandler(pTimer->timeroutHandlerData);
+}
+
 INT32 osal_timer_create(P_OSAL_TIMER pTimer)
 {
 	struct timer_list *timer = &pTimer->timer;
 
-	init_timer(timer);
-	timer->function = pTimer->timeoutHandler;
-	timer->data = (ULONG)pTimer->timeroutHandlerData;
+	timer_setup(timer, osal_timer_trampoline, 0);
+	timer->data = (unsigned long)pTimer;
 	return 0;
 }
 

@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * V168: 原厂 MTK 3.18 驱动用到的、主线 7.3.9 已移除/改签名的内核接口兼容层。
+ * 由 connectivity/Makefile 与 btif/Makefile 用 `-include` 强制包含。
+ * 只放「主线缺失、改调用点代价大」的接口；能在调用点按主线改的都在源码里改了。
+ */
+#ifndef _WMT_COMPAT_H
+#define _WMT_COMPAT_H
+
+#include <linux/kernel.h>
+#include <linux/time.h>
+#include <linux/timekeeping.h>
+#include <linux/dma-mapping.h>
+
+/* struct timeval / do_gettimeofday：主线内核态只保留 timespec64 */
+struct timeval {
+	long tv_sec;
+	long tv_usec;
+};
+
+static inline void do_gettimeofday(struct timeval *tv)
+{
+	struct timespec64 ts;
+
+	ktime_get_real_ts64(&ts);
+	tv->tv_sec = ts.tv_sec;
+	tv->tv_usec = ts.tv_nsec / 1000;
+}
+
+/* dma_zalloc_coherent 已并入 dma_alloc_coherent（后者返回的内存已清零） */
+#define dma_zalloc_coherent(dev, size, handle, flag) \
+	dma_alloc_coherent(dev, size, handle, flag)
+
+/* class_create() 主线只接受 name 一个参数；原厂代码都是 class_create(THIS_MODULE, name) */
+#define class_create(owner, name) class_create(name)
+
+/* set_fs()/get_fs() 在 5.10 被移除：kernel_read/write 现在直接接受内核指针 */
+typedef int mm_segment_t;
+#ifndef KERNEL_DS
+#define KERNEL_DS 0
+#endif
+#define get_fs() ((mm_segment_t)0)
+#define get_ds() ((mm_segment_t)0)
+#define set_fs(x) do { (void)(x); } while (0)
+
+#endif /* _WMT_COMPAT_H */

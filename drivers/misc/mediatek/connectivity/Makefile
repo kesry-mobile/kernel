@@ -20,7 +20,8 @@ subdir-ccflags-y += -D MTK_WCN_REMOVE_KERNEL_MODULE
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include/mach
-subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/connectivity/compat
+subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/compat
+subdir-ccflags-y += -include $(srctree)/drivers/misc/mediatek/compat/wmt_compat.h
 ifeq ($(CONFIG_ARM64), y)
 subdir-ccflags-y += -D CONFIG_MTK_WCN_ARM64
 endif
