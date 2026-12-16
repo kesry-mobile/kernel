@@ -4,5 +4,6 @@
 MTK_PLATFORM := mt6735
 export MTK_PLATFORM
 
+obj-$(CONFIG_MTK_COMBO) += compat/
 obj-$(CONFIG_MTK_BTIF) += btif/
 obj-$(CONFIG_MTK_COMBO) += connectivity/
