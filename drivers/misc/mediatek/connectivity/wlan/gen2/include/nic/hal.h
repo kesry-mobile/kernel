@@ -59,7 +59,7 @@
 #define HAL_MCR_RD(_prAdapter, _u4Offset, _pu4Value) \
 do { \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
-		if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+		if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 			ASSERT(0); \
 		} \
 		if (kalDevRegRead(_prAdapter->prGlueInfo, _u4Offset, _pu4Value) == FALSE) {\
@@ -76,7 +76,7 @@ do { \
 #define HAL_MCR_WR(_prAdapter, _u4Offset, _u4Value) \
 do { \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
-		if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+		if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 			ASSERT(0); \
 		} \
 		if (kalDevRegWrite(_prAdapter->prGlueInfo, _u4Offset, _u4Value) == FALSE) {\
@@ -94,7 +94,7 @@ do { \
 #define HAL_PORT_RD(_prAdapter, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
 { \
 	/*fgResult = FALSE; */\
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
@@ -114,7 +114,7 @@ do { \
 #define HAL_PORT_WR(_prAdapter, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
 { \
 	/*fgResult = FALSE; */\
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
@@ -134,7 +134,7 @@ do { \
 #if 0				/* only for SDIO */
 #define HAL_BYTE_WR(_prAdapter, _u4Port, _ucBuf) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
@@ -156,7 +156,7 @@ do { \
 #define HAL_DRIVER_OWN_BY_SDIO_CMD52(_prAdapter, _pfgDriverIsOwnReady) \
 { \
 	UINT_8 ucBuf = BIT(1); \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (HAL_TEST_FLAG(_prAdapter, ADAPTER_FLAG_HW_ERR) == FALSE) { \
@@ -177,7 +177,7 @@ do { \
 #else /* #if defined(_HIF_SDIO) */
 #define HAL_MCR_RD(_prAdapter, _u4Offset, _pu4Value) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (kalDevRegRead(_prAdapter->prGlueInfo, _u4Offset, _pu4Value) \
@@ -187,7 +187,7 @@ do { \
 
 #define HAL_MCR_WR(_prAdapter, _u4Offset, _u4Value) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (kalDevRegWrite(_prAdapter->prGlueInfo, _u4Offset, _u4Value) \
@@ -197,7 +197,7 @@ do { \
 
 #define HAL_PORT_RD(_prAdapter, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (kalDevPortRead(_prAdapter->prGlueInfo, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
@@ -207,7 +207,7 @@ do { \
 
 #define HAL_PORT_WR(_prAdapter, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 	if (kalDevPortWrite(_prAdapter->prGlueInfo, _u4Port, _u4Len, _pucBuf, _u4ValidBufSize) \
@@ -218,7 +218,7 @@ do { \
 #if 0				/* only for SDIO */
 #define HAL_BYTE_WR(_prAdapter, _u4Port, _ucBuf) \
 { \
-	if (_prAdapter->rAcpiState == ACPI_STATE_D3) { \
+	if (_prAdapter->rAcpiState == WLAN_ACPI_STATE_D3) { \
 		ASSERT(0); \
 	} \
 kalDevWriteWithSdioCmd52(_prAdapter->prGlueInfo, _u4Port, _ucBuf); \

@@ -2268,12 +2268,12 @@ wext_set_txpow(IN struct net_device *prNetDev,
 		else
 			DBGLOG(REQ, TRACE, "######set assoc ok\n");
 		/* <2> mark to power state flag */
-		ePowerState = ACPI_STATE_D0;
+		ePowerState = WLAN_ACPI_STATE_D0;
 		DBGLOG(REQ, INFO, "set to acpi d3(0)\n");
 		wlanSetAcpiState(prGlueInfo->prAdapter, ePowerState);
 
 	} else {
-		ePowerState = ACPI_STATE_D0;
+		ePowerState = WLAN_ACPI_STATE_D0;
 		DBGLOG(REQ, INFO, "set to acpi d0\n");
 		wlanSetAcpiState(prGlueInfo->prAdapter, ePowerState);
 	}

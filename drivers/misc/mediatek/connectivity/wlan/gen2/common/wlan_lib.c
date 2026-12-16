@@ -593,7 +593,7 @@ wlanAdapterStart(IN P_ADAPTER_T prAdapter,
 
 		/* Power state initialization */
 		prAdapter->fgWiFiInSleepyState = FALSE;
-		prAdapter->rAcpiState = ACPI_STATE_D0;
+		prAdapter->rAcpiState = WLAN_ACPI_STATE_D0;
 
 		/* Online scan option */
 		if (prRegInfo->fgDisOnlineScan == 0)
@@ -803,7 +803,7 @@ WLAN_STATUS wlanAdapterStop(IN P_ADAPTER_T prAdapter)
 		nicDisableClockGating(prAdapter);
 #endif
 
-	if (prAdapter->rAcpiState == ACPI_STATE_D0 &&
+	if (prAdapter->rAcpiState == WLAN_ACPI_STATE_D0 &&
 #if (CFG_CHIP_RESET_SUPPORT == 1)
 	    kalIsResetting() == FALSE &&
 #endif
@@ -4097,8 +4097,8 @@ UINT_32 wlanGetTxPendingFrameCount(IN P_ADAPTER_T prAdapter)
 *
 * @param prAdapter      Pointer of Adapter Data Structure
 *
-* @return ACPI_STATE_D0 Normal Operation Mode
-*         ACPI_STATE_D3 Suspend Mode
+* @return WLAN_ACPI_STATE_D0 Normal Operation Mode
+*         WLAN_ACPI_STATE_D3 Suspend Mode
 */
 /*----------------------------------------------------------------------------*/
 ENUM_ACPI_STATE_T wlanGetAcpiState(IN P_ADAPTER_T prAdapter)
@@ -4113,8 +4113,8 @@ ENUM_ACPI_STATE_T wlanGetAcpiState(IN P_ADAPTER_T prAdapter)
 * @brief This function is to update current ACPI state only
 *
 * @param prAdapter      Pointer of Adapter Data Structure
-* @param ePowerState    ACPI_STATE_D0 Normal Operation Mode
-*                       ACPI_STATE_D3 Suspend Mode
+* @param ePowerState    WLAN_ACPI_STATE_D0 Normal Operation Mode
+*                       WLAN_ACPI_STATE_D3 Suspend Mode
 *
 * @return none
 */
@@ -4122,7 +4122,7 @@ ENUM_ACPI_STATE_T wlanGetAcpiState(IN P_ADAPTER_T prAdapter)
 VOID wlanSetAcpiState(IN P_ADAPTER_T prAdapter, IN ENUM_ACPI_STATE_T ePowerState)
 {
 	ASSERT(prAdapter);
-	ASSERT(ePowerState <= ACPI_STATE_D3);
+	ASSERT(ePowerState <= WLAN_ACPI_STATE_D3);
 
 	prAdapter->rAcpiState = ePowerState;
 

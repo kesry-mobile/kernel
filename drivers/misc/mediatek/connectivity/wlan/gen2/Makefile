@@ -46,7 +46,7 @@ else
     ccflags-y += -DCFG_ENABLE_GTK_FRAME_FILTER=0
 endif
 
-MTK_MET_PROFILING_SUPPORT = yes
+MTK_MET_PROFILING_SUPPORT = no  # V168: 主线无 MET ftrace 接口
 ifeq ($(MTK_MET_PROFILING_SUPPORT), yes)
     ccflags-y += -DCFG_SUPPORT_MET_PROFILING=1
 else

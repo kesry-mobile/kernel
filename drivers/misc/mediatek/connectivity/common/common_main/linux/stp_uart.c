@@ -210,7 +210,6 @@ static INT32 stp_uart_tty_open(struct tty_struct *tty)
 	UART_DBG_FUNC("stp_uart_tty_opentty: %p\n", tty);
 
 	tty->receive_room = 65536;
-	tty->port->low_latency = 1;
 
 	/* Flush any pending characters in the driver and line discipline. */
 
@@ -345,7 +344,7 @@ static VOID stp_uart_rx_handling(ULONG func_data)
 		UART_INFO_FUNC("finish, fifolen(%d)\n", kfifo_len(g_stp_uart_rx_fifo));
 }
 
-static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *data, PINT8 flags, INT32 count)
+static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *data, const unsigned char *flags, size_t count)
 {
 	UINT32 fifo_avail_len = LDISC_RX_FIFO_SIZE - kfifo_len(g_stp_uart_rx_fifo);
 	UINT32 how_much_put = 0;
@@ -583,7 +582,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
  *
  * Return Value:    Command dependent
  */
-static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT32 cmd, ULONG arg)
+static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, UINT32 cmd, ULONG arg)
 {
 	INT32 err = 0;
 
@@ -592,12 +591,12 @@ static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT3
 	switch (cmd) {
 	case HCIUARTSETPROTO:
 		UART_DBG_FUNC("<!!> Set low_latency to TRUE <!!>\n");
-		tty->port->low_latency = 1;
-
+		/* 主线 tty_port 已无 low_latency 字段 */
 		break;
 	default:
 		UART_DBG_FUNC("<!!> n_tty_ioctl_helper <!!>\n");
-		err = n_tty_ioctl_helper(tty, file, cmd, arg);
+		/* 主线 n_tty_ioctl_helper(tty, cmd, arg) 3 参数 */
+		err = n_tty_ioctl_helper(tty, cmd, arg);
 		break;
 	};
 	UART_DBG_FUNC("%s <=\n", __func__);
@@ -608,8 +607,10 @@ static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT3
 /*
  * We don't provide read/write/poll interface for user space.
  */
+/* 主线 tty_ldisc_ops.read 多了 cookie/offset 参数 */
 static ssize_t stp_uart_tty_read(struct tty_struct *tty, struct file *file,
-				 unsigned char __user *buf, size_t nr)
+				 u8 *buf, size_t nr, void **cookie,
+				 unsigned long offset)
 {
 	return 0;
 }
@@ -769,7 +770,8 @@ static INT32 mtk_wcn_stp_uart_init(VOID)
 
 	/* Register the tty discipline */
 	memset(&stp_uart_ldisc, 0, sizeof(stp_uart_ldisc));
-	stp_uart_ldisc.magic = TTY_LDISC_MAGIC;
+	/* 主线 tty_ldisc_ops 用 num 字段（无 magic），注册函数只收 ops 指针 */
+	stp_uart_ldisc.num = N_MTKSTP;
 	stp_uart_ldisc.name = "n_mtkstp";
 	stp_uart_ldisc.open = stp_uart_tty_open;
 	stp_uart_ldisc.close = stp_uart_tty_close;
@@ -781,7 +783,7 @@ static INT32 mtk_wcn_stp_uart_init(VOID)
 	stp_uart_ldisc.write_wakeup = stp_uart_tty_wakeup;
 	stp_uart_ldisc.owner = THIS_MODULE;
 
-	err = tty_register_ldisc(N_MTKSTP, &stp_uart_ldisc);
+	err = tty_register_ldisc(&stp_uart_ldisc);
 	if (err) {
 		UART_ERR_FUNC("MTK STP line discipline registration failed. (%d)\n", err);
 		goto init_err;
@@ -823,9 +825,7 @@ static VOID mtk_wcn_stp_uart_exit(VOID)
 	mtk_wcn_stp_register_if_tx(STP_UART_IF_TX, NULL);	/* unregister if_tx function */
 
 	/* Release tty registration of line discipline */
-	err = tty_unregister_ldisc(N_MTKSTP);
-	if (err)
-		UART_ERR_FUNC("Can't unregister MTK STP line discipline (%d)\n", err);
+	tty_unregister_ldisc(&stp_uart_ldisc);
 
 #if (LDISC_RX == LDISC_RX_TASKLET)
 	tasklet_kill(&g_stp_uart_rx_fifo_tasklet);
