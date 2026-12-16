@@ -122,7 +122,7 @@ static BOOLEAN __channel_format_switch(IN struct ieee80211_channel *channel,
 }
 
 int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
-			     struct net_device *ndev,
+			     struct wireless_dev *wdev, int link_id,
 			     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
@@ -183,7 +183,7 @@ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
 }
 
 int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
-			     struct net_device *ndev,
+			     struct wireless_dev *wdev, int link_id,
 			     u8 key_index,
 			     bool pairwise,
 			     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *)
@@ -201,7 +201,7 @@ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
 }
 
 int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
-			     struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr)
+			     struct wireless_dev *wdev, int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
 	PARAM_REMOVE_KEY_T prRemoveKey;
@@ -238,7 +238,7 @@ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
 
 int
 mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
-				 struct net_device *netdev, u8 key_index, bool unicast, bool multicast)
+				 struct net_device *netdev, int link_id, u8 key_index, bool unicast, bool multicast)
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
 
@@ -251,7 +251,7 @@ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
 	return WLAN_STATUS_SUCCESS;
 }
 
-int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
+int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 					const u8 *mac, struct station_info *sinfo)
 {
 	INT_32 i4RetRslt = -EINVAL;
@@ -420,7 +420,7 @@ int mtk_p2p_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *req
 	return i4RetRslt;
 }				/* mtk_p2p_cfg80211_scan */
 
-int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
+int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
 {
 	INT_32 i4Rslt = -EINVAL;
 	P_GLUE_INFO_T prGlueInfo = NULL;
@@ -490,7 +490,7 @@ int mtk_p2p_cfg80211_leave_ibss(struct wiphy *wiphy, struct net_device *dev)
 }
 
 int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
-				 struct wireless_dev *wdev,
+				 struct wireless_dev *wdev, int radio_idx,
 				 enum nl80211_tx_power_setting type, int mbm)
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
@@ -505,8 +505,8 @@ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
 }
 
 int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy,
-				 struct wireless_dev *wdev,
-				 int *dbm)
+				 struct wireless_dev *wdev, int radio_idx,
+				 unsigned int link_id, int *dbm)
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
 
@@ -555,7 +555,7 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struc
 
 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
 
-		mtk_p2p_cfg80211_set_channel(wiphy, &settings->chandef);
+		mtk_p2p_cfg80211_set_channel(wiphy, dev, &settings->chandef);
 
 		prP2pBcnUpdateMsg = (P_MSG_P2P_BEACON_UPDATE_T) cnmMemAlloc(prGlueInfo->prAdapter,
 									    RAM_TYPE_MSG,
@@ -635,8 +635,11 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struc
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_start_ap */
 
-int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *beacon)
+int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+				  struct cfg80211_ap_update *info)
 {
+	/* 主线 change_beacon 传 cfg80211_ap_update，beacon data 在 info->beacon */
+	struct cfg80211_beacon_data *beacon = info ? &info->beacon : NULL;
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
 	INT_32 i4Rslt = -EINVAL;
 	P_MSG_P2P_BEACON_UPDATE_T prP2pBcnUpdateMsg = (P_MSG_P2P_BEACON_UPDATE_T) NULL;
@@ -699,7 +702,8 @@ int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, 
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_change_beacon */
 
-int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
+int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+			   unsigned int link_id)
 {
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
 	INT_32 i4Rslt = -EINVAL;
@@ -769,7 +773,8 @@ int mtk_p2p_cfg80211_disassoc(struct wiphy *wiphy, struct net_device *dev, struc
 int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
 				       struct wireless_dev *wdev,
 				       struct ieee80211_channel *chan,
-				       unsigned int duration, u64 *cookie)
+				       unsigned int duration, u64 cookie,
+				       const u8 *rx_addr)
 {
 	INT_32 i4Rslt = -EINVAL;
 	ULONG timeout = 0;
@@ -780,7 +785,7 @@ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
 	P_P2P_FSM_INFO_T prP2pFsmInfo = (P_P2P_FSM_INFO_T)NULL;
 
 	do {
-		if ((wiphy == NULL) || (wdev == NULL) || (chan == NULL) || (cookie == NULL))
+		if ((wiphy == NULL) || (wdev == NULL) || (chan == NULL))
 			break;
 
 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
@@ -788,7 +793,7 @@ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
 		prP2pFsmInfo = prGlueInfo->prAdapter->rWifiVar.prP2pFsmInfo;
 		prChnlReqInfo = &(prP2pFsmInfo->rChnlReqInfo);
 
-		*cookie = prGlueP2pInfo->u8Cookie++;
+		cookie = prGlueP2pInfo->u8Cookie++;
 
 		prChnlReqMsg = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_CHNL_REQUEST_T));
 
@@ -801,7 +806,7 @@ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
 		DBGLOG(P2P, INFO, "mtk_p2p_cfg80211_remain_on_channel\n");
 
 		prChnlReqMsg->rMsgHdr.eMsgId = MID_MNY_P2P_CHNL_REQ;
-		prChnlReqMsg->u8Cookie = *cookie;
+		prChnlReqMsg->u8Cookie = cookie;
 		prChnlReqMsg->u4Duration = duration;
 
 		__channel_format_switch(chan, NL80211_CHAN_HT20,	/* 4 KH Need Check */
@@ -891,7 +896,7 @@ int mtk_p2p_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
 int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			     struct wireless_dev *wdev,
 			     struct cfg80211_mgmt_tx_params *params,
-			     u64 *cookie)
+			     u64 cookie)
 {
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
 	P_GL_P2P_INFO_T prGlueP2pInfo = (P_GL_P2P_INFO_T) NULL;
@@ -908,14 +913,14 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
 		, __func__, params->wait);
 
 	do {
-		if ((wiphy == NULL) || (wdev == NULL) || (params == 0) || (cookie == NULL))
+		if ((wiphy == NULL) || (wdev == NULL) || (params == 0))
 			break;
 		/* DBGLOG(P2P, TRACE, ("mtk_p2p_cfg80211_mgmt_tx\n")); */
 
 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
 		prGlueP2pInfo = prGlueInfo->prP2PInfo;
 
-		*cookie = prGlueP2pInfo->u8Cookie++;
+		cookie = prGlueP2pInfo->u8Cookie++;
 
 		/* Channel & Channel Type & Wait time are ignored. */
 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
@@ -949,7 +954,7 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			break;
 		}
 
-		prMsgTxReq->u8Cookie = *cookie;
+		prMsgTxReq->u8Cookie = cookie;
 		prMsgTxReq->rMsgHdr.eMsgId = MID_MNY_P2P_MGMT_TX;
 
 		pucFrameBuf = (PUINT_8) ((ULONG) prMgmtFrame->prPacket + MAC_TX_RESERVED_FIELD);
@@ -1053,15 +1058,17 @@ int mtk_p2p_cfg80211_change_bss(struct wiphy *wiphy, struct net_device *dev, str
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_change_bss */
 
-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, const u8 *mac)
+int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+				 struct station_del_parameters *params)
 {
+	const u8 *mac = params ? params->mac : NULL;
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
 	INT_32 i4Rslt = -EINVAL;
 	P_MSG_P2P_CONNECTION_ABORT_T prDisconnectMsg = (P_MSG_P2P_CONNECTION_ABORT_T) NULL;
 	UINT_8 aucBcMac[] = BC_MAC_ADDR;
 
 	do {
-		if ((wiphy == NULL) || (dev == NULL))
+		if ((wiphy == NULL) || (wdev == NULL) || (params == NULL))
 			break;
 
 		if (mac == NULL)
@@ -1186,7 +1193,7 @@ int mtk_p2p_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *dev, u16
 
 int mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
 				  IN struct net_device *ndev,
-				  IN enum nl80211_iftype type, IN u32 *flags, IN struct vif_params *params)
+				  IN enum nl80211_iftype type, IN struct vif_params *params)
 {
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
 	INT_32 i4Rslt = -EINVAL;
@@ -1246,7 +1253,8 @@ int mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_change_iface */
 
-int mtk_p2p_cfg80211_set_channel(IN struct wiphy *wiphy, struct cfg80211_chan_def *chandef)
+int mtk_p2p_cfg80211_set_channel(IN struct wiphy *wiphy, struct net_device *dev,
+				 struct cfg80211_chan_def *chandef)
 {
 	INT_32 i4Rslt = -EINVAL;
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
@@ -1274,7 +1282,7 @@ int mtk_p2p_cfg80211_set_channel(IN struct wiphy *wiphy, struct cfg80211_chan_de
 }				/* mtk_p2p_cfg80211_set_channel */
 
 int mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
-				      IN struct net_device *dev,
+				      IN struct net_device *dev, IN unsigned int link_id,
 				      IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask)
 {
 	INT_32 i4Rslt = -EINVAL;
@@ -1296,82 +1304,48 @@ int mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_set_bitrate_mask */
 
-void mtk_p2p_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
-					  struct wireless_dev *wdev,
-					  IN u16 frame_type, IN bool reg)
+/* 主线把 mgmt_frame_register 合并为 update_mgmt_frame_registrations（位图） */
+void mtk_p2p_cfg80211_update_mgmt_frame_registrations(struct wiphy *wiphy,
+						      struct wireless_dev *wdev,
+						      struct mgmt_frame_regs *upd)
 {
-#if 0
-	P_MSG_P2P_MGMT_FRAME_REGISTER_T prMgmtFrameRegister = (P_MSG_P2P_MGMT_FRAME_REGISTER_T) NULL;
-#endif
 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+	u32 stypes;
 
 	do {
-		if ((wiphy == NULL) || (wdev == NULL))
+		if ((wiphy == NULL) || (wdev == NULL) || (upd == NULL))
 			break;
 
-		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_mgmt_frame_register\n");
+		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_update_mgmt_frame_registrations\n");
 
 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+		if (!prGlueInfo || !prGlueInfo->prP2PInfo)
+			break;
 
-		switch (frame_type) {
-		case MAC_FRAME_PROBE_REQ:
-			if (reg) {
-				prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
-				DBGLOG(P2P, TRACE, "Open packet filer probe request\n");
-			} else {
-				prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
-				DBGLOG(P2P, TRACE, "Close packet filer probe request\n");
-			}
-			break;
-		case MAC_FRAME_ACTION:
-			if (reg) {
-				prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
-				DBGLOG(P2P, TRACE, "Open packet filer action frame.\n");
-			} else {
-				prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
-				DBGLOG(P2P, TRACE, "Close packet filer action frame.\n");
-			}
-			break;
-		default:
-			DBGLOG(P2P, ERROR, "Ask frog to add code for mgmt:%x\n", frame_type);
-			break;
+		stypes = upd->interface_stypes;
+
+		if (stypes & BIT(IEEE80211_STYPE_PROBE_REQ >> 4)) {
+			prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_PROBE_REQ;
+			DBGLOG(P2P, TRACE, "Open packet filer probe request\n");
+		} else {
+			prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_PROBE_REQ;
+			DBGLOG(P2P, TRACE, "Close packet filer probe request\n");
+		}
+
+		if (stypes & BIT(IEEE80211_STYPE_ACTION >> 4)) {
+			prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter |= PARAM_PACKET_FILTER_ACTION_FRAME;
+			DBGLOG(P2P, TRACE, "Open packet filer action frame.\n");
+		} else {
+			prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+			DBGLOG(P2P, TRACE, "Close packet filer action frame.\n");
 		}
 
 		if ((prGlueInfo->prAdapter != NULL) && (prGlueInfo->prAdapter->fgIsP2PRegistered == TRUE)) {
-
-			/* prGlueInfo->u4Flag |= GLUE_FLAG_FRAME_FILTER; */
 			set_bit(GLUE_FLAG_FRAME_FILTER_BIT, &prGlueInfo->ulFlag);
-
-			/* wake up main thread */
 			wake_up_interruptible(&prGlueInfo->waitq);
-
-			if (in_interrupt())
-				DBGLOG(P2P, TRACE, "It is in interrupt level\n");
 		}
-#if 0
-
-		prMgmtFrameRegister = (P_MSG_P2P_MGMT_FRAME_REGISTER_T) cnmMemAlloc(prGlueInfo->prAdapter,
-										    RAM_TYPE_MSG,
-										    sizeof
-										    (MSG_P2P_MGMT_FRAME_REGISTER_T));
-
-		if (prMgmtFrameRegister == NULL) {
-			ASSERT(FALSE);
-			break;
-		}
-
-		prMgmtFrameRegister->rMsgHdr.eMsgId = MID_MNY_P2P_MGMT_FRAME_REGISTER;
-
-		prMgmtFrameRegister->u2FrameType = frame_type;
-		prMgmtFrameRegister->fgIsRegister = reg;
-
-		mboxSendMsg(prGlueInfo->prAdapter, MBOX_ID_0, (P_MSG_HDR_T) prMgmtFrameRegister, MSG_SEND_METHOD_BUF);
-
-#endif
-
 	} while (FALSE);
-
-}				/* mtk_p2p_cfg80211_mgmt_frame_register */
+}				/* mtk_p2p_cfg80211_update_mgmt_frame_registrations */
 
 #if CONFIG_NL80211_TESTMODE
 int mtk_p2p_cfg80211_testmode_cmd(IN struct wiphy *wiphy, IN struct wireless_dev *wdev, IN void *data, IN int len)
