@@ -33,6 +33,26 @@ static inline void do_gettimeofday(struct timeval *tv)
 	tv->tv_usec = ts.tv_nsec / 1000;
 }
 
+/* strncpy()/strnicmp()：主线已从 include/linux/string.h 移除（改用 strscpy/strncasecmp），
+ * 原厂 3.18 代码仍在用（btif、wlan gen2 等）。
+ */
+static inline char *strncpy(char *dest, const char *src, size_t count)
+{
+	char *tmp = dest;
+
+	while (count) {
+		if ((*tmp = *src) != 0)
+			src++;
+		tmp++;
+		count--;
+	}
+	return dest;
+}
+
+#ifndef strnicmp
+#define strnicmp strncasecmp
+#endif
+
 /* dma_zalloc_coherent 已并入 dma_alloc_coherent（后者返回的内存已清零） */
 #define dma_zalloc_coherent(dev, size, handle, flag) \
 	dma_alloc_coherent(dev, size, handle, flag)
