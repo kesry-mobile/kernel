@@ -58,6 +58,13 @@ int hps_set_cpu_num_base(enum hps_base_type_e type, unsigned int little_cpu,
 unsigned short pmic_set_register_value(PMU_FLAGS_LIST_ENUM flagname,
 				       unsigned int val)
 {
+	static atomic_t n = ATOMIC_INIT(0);
+
+	/* 实机调试：把原厂驱动想写的 PMIC 寄存器打出来（前 32 次），
+	 * 方便对照原机 LDO 上电序列；本身不写 PMIC（见 5-wmt-port.md）。
+	 */
+	if (atomic_inc_return(&n) <= 32)
+		pr_info("WMT-PMIC(stub): flagname=%d val=0x%x\n", (int)flagname, val);
 	return 0;
 }
 
