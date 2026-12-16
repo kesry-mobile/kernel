@@ -73,6 +73,14 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 #define del_timer_sync(timer) timer_delete_sync(timer)
 #endif
 
+/* 主线 sinfo->filled 用 enum nl80211_sta_info 位图（BIT_ULL），原厂用 STATION_INFO_* 宏 */
+#ifndef STATION_INFO_TX_BITRATE
+#define STATION_INFO_TX_BITRATE		BIT_ULL(NL80211_STA_INFO_TX_BITRATE)
+#define STATION_INFO_SIGNAL		BIT_ULL(NL80211_STA_INFO_SIGNAL)
+#define STATION_INFO_TX_PACKETS		BIT_ULL(NL80211_STA_INFO_TX_PACKETS)
+#define STATION_INFO_TX_FAILED		BIT_ULL(NL80211_STA_INFO_TX_FAILED)
+#endif
+
 /* 主线 cfg80211 用 enum nl80211_band（NL80211_BAND_*）；原厂 gen2 代码用 IEEE80211_BAND_* */
 #ifndef IEEE80211_BAND_2GHZ
 #define IEEE80211_BAND_2GHZ NL80211_BAND_2GHZ
