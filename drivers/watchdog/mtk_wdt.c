@@ -285,6 +285,37 @@ static int mtk_wdt_set_timeout(struct watchdog_device *wdt_dev,
 	return 0;
 }
 
+/*
+ * V168: 原厂 3.18 内核在 probe 里把 WDT 配成 dual/IRQ 模式并自行喂狗；主线在没有
+ * 用户态喂狗程序时不需要它，而且 bootloader 可能把 WDT 留在运行状态（dual 模式带
+ * bark 中断），会在启动早期打出未处理的 bark IRQ / 复位。这里按原厂驱动的关闭
+ * 序列把 WDT 停掉（寄存器与 KEY 来自原厂 drivers/watchdog/mediatek/wdt/mt6735）：
+ *   1. 先设 30 s 超时并 reload 一次（原厂 mtk_wdt_set_time_out_value(30) +
+ *      mtk_wdt_restart(WD_TYPE_NORMAL)），避免写 MODE 的瞬间计数器溢出；
+ *   2. 写 WDT_MODE：清 EN/EXT_POL/IRQ/DUAL，置 EXTEN/AUTO_RESTART + KEY(0x22000000)
+ *      （原厂 mtk_wdt_mode_config(FALSE, FALSE, TRUE, FALSE, FALSE) / WK_WDT_DIS）。
+ * 之后若用户态打开 /dev/watchdog，watchdog core 会走 .start 重新使能。
+ * 由 DT 属性 "mediatek,disable-at-boot" 触发（V168 板级打开，SoC dtsi 不默认开）。
+ */
+static void mtk_wdt_disable_at_boot(struct device *dev,
+				    struct mtk_wdt_dev *mtk_wdt)
+{
+	void __iomem *wdt_base = mtk_wdt->wdt_base;
+	u32 reg;
+
+	writel(WDT_LENGTH_TIMEOUT(30 << 6) | WDT_LENGTH_KEY,
+	       wdt_base + WDT_LENGTH);
+	writel(WDT_RST_RELOAD, wdt_base + WDT_RST);
+
+	reg = readl(wdt_base + WDT_MODE);
+	reg &= ~(WDT_MODE_EN | WDT_MODE_EXT_POL_HIGH |
+		 WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
+	reg |= WDT_MODE_KEY | WDT_MODE_EXRST_EN | WDT_MODE_AUTO_START;
+	writel(reg, wdt_base + WDT_MODE);
+
+	dev_info(dev, "watchdog disabled at boot (WDT_MODE=0x%08x)\n", reg);
+}
+
 static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
@@ -411,6 +442,10 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 	mtk_wdt->wdt_base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(mtk_wdt->wdt_base))
 		return PTR_ERR(mtk_wdt->wdt_base);
+
+	/* V168: 先按原厂关闭序列停掉 bootloader 留下的 WDT，再申请 bark IRQ */
+	if (of_property_read_bool(dev->of_node, "mediatek,disable-at-boot"))
+		mtk_wdt_disable_at_boot(dev, mtk_wdt);
 
 	irq = platform_get_irq_optional(pdev, 0);
 	if (irq > 0) {

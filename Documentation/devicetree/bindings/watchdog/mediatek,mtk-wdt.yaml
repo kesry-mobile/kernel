@@ -58,6 +58,14 @@ properties:
     description: Disable sending output reset signal
     type: boolean
 
+  mediatek,disable-at-boot:
+    description:
+      Stop the watchdog early in probe using the vendor disable sequence
+      (clear EN/IRQ/DUAL, keep EXTEN/AUTO_RESTART, write the 0x22000000 key),
+      so a watchdog left running by the bootloader cannot reset the system
+      before userspace opens /dev/watchdog.
+    type: boolean
+
   mediatek,reset-by-toprgu:
     description: The Top Reset Generation Unit (TOPRGU) generates reset signals
       and distributes them to each IP. If present, the watchdog timer will be

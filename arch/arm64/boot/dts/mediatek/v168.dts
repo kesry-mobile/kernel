@@ -143,6 +143,15 @@
 };
 
 /*
+ * 看门狗：bootloader 会把 WDT 留在运行状态，原厂 3.18 内核在 probe 里用
+ * mtk_wdt_mode_config(FALSE, FALSE, TRUE, FALSE, FALSE) 停掉/接管它；主线启动早期
+ * 按同样寄存器序列停掉（见 drivers/watchdog/mtk_wdt.c 的 mtk_wdt_disable_at_boot）。
+ */
+&toprgu {
+	mediatek,disable-at-boot;
+};
+
+/*
  * TODO: the following V168 hardware is not modelled yet, either because the
  * mainline driver does not exist for this SoC or because the hardware details
  * cannot be derived from the stock DTB:
