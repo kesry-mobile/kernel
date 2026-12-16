@@ -16,6 +16,7 @@
 #include <linux/jiffies.h>
 #include <linux/timer.h>
 #include <linux/sched/debug.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/time.h>
 #include <linux/timekeeping.h>
 #include <linux/dma-mapping.h>
@@ -53,6 +54,20 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 
 #ifndef strnicmp
 #define strnicmp strncasecmp
+#endif
+
+/* 主线 7.3.9 的 timer API 改名：from_timer -> timer_container_of，
+ * del_timer/del_timer_sync -> timer_delete/timer_delete_sync。
+ */
+#ifndef from_timer
+#define from_timer(var, callback_timer, timer_fieldname) \
+	timer_container_of(var, callback_timer, timer_fieldname)
+#endif
+#ifndef del_timer
+#define del_timer(timer) timer_delete(timer)
+#endif
+#ifndef del_timer_sync
+#define del_timer_sync(timer) timer_delete_sync(timer)
 #endif
 
 /* dma_zalloc_coherent 已并入 dma_alloc_coherent（后者返回的内存已清零） */
