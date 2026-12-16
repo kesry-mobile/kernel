@@ -1070,7 +1070,8 @@ kalP2PGCIndicateConnectionStatus(IN P_GLUE_INFO_T prGlueInfo,
 		} else {
 			/* Disconnect, what if u2StatusReason == 0? */
 			cfg80211_disconnected(prGlueP2pInfo->prDevHandler,	/* struct net_device * dev, */
-					      u2StatusReason, pucRxIEBuf, u2RxIELen, GFP_KERNEL);
+					      u2StatusReason, pucRxIEBuf, u2RxIELen,
+					      false, GFP_KERNEL);
 		}
 
 	} while (FALSE);
@@ -1096,12 +1097,14 @@ VOID kalP2PGOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliS
 			rStationInfo.assoc_req_ies_len = prCliStaRec->u2AssocReqIeLen;
 /* rStationInfo.filled |= STATION_INFO_ASSOC_REQ_IES; */
 
-			cfg80211_new_sta(prGlueInfo->prP2PInfo->prDevHandler,	/* struct net_device * dev, */
+			/* 主线 cfg80211_new_sta() 第一个参数是 wireless_dev */
+			cfg80211_new_sta(prGlueInfo->prP2PInfo->prDevHandler->ieee80211_ptr,
 					 prCliStaRec->aucMacAddr, &rStationInfo, GFP_KERNEL);
 		} else {
 			++prP2pGlueInfo->i4Generation;
 
-			cfg80211_del_sta(prGlueInfo->prP2PInfo->prDevHandler,	/* struct net_device * dev, */
+			/* 主线 cfg80211_del_sta() 第一个参数是 wireless_dev */
+			cfg80211_del_sta(prGlueInfo->prP2PInfo->prDevHandler->ieee80211_ptr,
 					 prCliStaRec->aucMacAddr, GFP_KERNEL);
 		}
 
