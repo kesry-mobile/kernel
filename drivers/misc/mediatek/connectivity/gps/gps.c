@@ -1015,7 +1015,8 @@ error:
 }
 
 /*****************************************************************************/
-static int mt3326_gps_remove(struct platform_device *dev)
+/* 主线 platform_driver.remove 返回 void */
+static void mt3326_gps_remove(struct platform_device *dev)
 {
 	int err;
 	struct gps_dev_obj *devobj = (struct gps_dev_obj *)platform_get_drvdata(dev);
@@ -1023,13 +1024,13 @@ static int mt3326_gps_remove(struct platform_device *dev)
 
 	if (!devobj) {
 		GPS_ERR("null pointer: %p\n", devobj);
-		return -1;
+		return;
 	}
 
 	drvobj = (struct gps_drv_obj *)dev_get_drvdata(devobj->dev);
 	if (!drvobj) {
 		GPS_ERR("null pointer: %p\n", drvobj);
-		return -1;
+		return;
 	}
 	GPS_DBG("Unregistering chardev\n");
 
@@ -1045,7 +1046,6 @@ static int mt3326_gps_remove(struct platform_device *dev)
 
 	kfree(devobj);
 	GPS_DBG("Done\n");
-	return 0;
 }
 
 /*****************************************************************************/

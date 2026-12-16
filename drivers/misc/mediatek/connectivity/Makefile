@@ -17,6 +17,7 @@
 ifneq ($(KERNELRELEASE),)
 subdir-ccflags-y += -D MTK_WCN_REMOVE_KERNEL_MODULE
 # V168: 主线构建所需 include 路径（vendor 原树由 arch/arm/mach-mt6735 的 ccflags 提供）
+subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include/mach
