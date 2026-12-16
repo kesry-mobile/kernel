@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * V168 board device tree
+ *
+ * V168 is a MediaTek MT6735/MT6737T based handset with 2 GiB of RAM
+ * (stock boot image cmdline: "bootopt=64S3,32N2,32N2", kernel loaded at
+ * 0x40008000, ramdisk at 0x44000000, tags at 0x4e000000, 2 KiB pages).
+ *
+ * The hardware facts below were taken from the DTB appended to the stock
+ * boot image (see v168-ci/artifacts/boot/dtb/dtb0.dts); the boot strategy is
+ * a 64-bit mainline kernel entered through the community bootshim, because
+ * the stock LK is a broken bootloader that ignores the third bootopt field
+ * (see v168-ci/docs/1-lk-boot-64bit.md).
+ * The v168_defconfig is the expected kernel configuration.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+#include "mt6735.dtsi"
+
+/ {
+	model = "V168";
+	compatible = "kesry,v168", "mediatek,mt6735";
+	chassis-type = "handset";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		/*
+		 * UART0 is the debug UART (stock: console=ttyMT0,921600n1); it
+		 * is reachable on the micro-USB port with a 619k resistor
+		 * between ID and GND, like other MT6735/MT6737T devices.
+		 * The stock boot.img cmdline (bootopt=64S3,32N2,64N2 and the
+		 * matching kernel offset) is provided by the packer, not here.
+		 */
+		stdout-path = "serial0:921600n8";
+		bootargs = "console=ttyS0,921600n8 earlycon ignore_loglevel clk_ignore_unused pd_ignore_unused";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x80000000>;	/* 2 GiB */
+	};
+};
+
+/*
+ * Layout matches the stock DTB; the 0x43000000 ATF window is described in
+ * mt6735.dtsi. ram_console/pstore/minirdump are the stock kernel's crash log
+ * areas which LK may still write to - keep the kernel away from them.
+ */
+&reserved_memory {
+	ram_console@43f00000 {
+		reg = <0 0x43f00000 0 0x10000>;
+		no-map;
+	};
+
+	pstore@43f10000 {
+		reg = <0 0x43f10000 0 0xe0000>;
+		no-map;
+	};
+
+	minirdump@43ff0000 {
+		reg = <0 0x43ff0000 0 0x10000>;
+		no-map;
+	};
+
+	/* Modem (ccci) and connectivity subsystem firmware memory */
+	reserve-memory-ccci_md1 {
+		no-map;
+		size = <0 0x3010000>;
+		alignment = <0 0x2000000>;
+		alloc-ranges = <0 0x40000000 0 0x80000000>;
+	};
+
+	consys-reserve-memory {
+		no-map;
+		size = <0 0x100000>;
+		alignment = <0 0x200000>;
+	};
+
+	reserve-memory-ccci_md3 {
+		no-map;
+		size = <0 0xb00000>;
+		alignment = <0 0x2000000>;
+		alloc-ranges = <0 0x40000000 0 0x80000000>;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+/* eMMC (MSDC0), 8 bit, non removable */
+&mmc0 {
+	status = "okay";
+
+	bus-width = <8>;
+	max-frequency = <200000000>;
+	cap-mmc-highspeed;
+	mmc-ddr-1_8v;
+	mmc-hs200-1_8v;
+	mmc-hs400-1_8v;
+	non-removable;
+};
+
+/* microSD (MSDC1) */
+&mmc1 {
+	status = "okay";
+
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	sd-uhs-ddr50;
+
+	/*
+	 * Stock DTB: cd-gpios = <&pio 5 0> with cd_level = <0>, i.e. the card
+	 * detect signal reads low when a card is inserted.
+	 */
+	cd-gpios = <&pio 5 GPIO_ACTIVE_LOW>;
+};
+
+&usb2 {
+	status = "okay";
+
+	usb_con: connector {
+		compatible = "usb-b-connector";
+		type = "micro";
+	};
+};
+
+&usb2phy {
+	status = "okay";
+};
+
+/*
+ * TODO: the following V168 hardware is not modelled yet, either because the
+ * mainline driver does not exist for this SoC or because the hardware details
+ * cannot be derived from the stock DTB:
+ *
+ *  - Display: the stock kernel uses the vendor MTK DSI path (mmsys/dsi/dpi/
+ *    ovl, "mediatek,lcm_mode" panel data). Neither those blocks nor the panel
+ *    are described in this tree, and the panel timings/power sequence are
+ *    unknown; therefore no panel node and no "simple-framebuffer" hack is
+ *    added here.
+ *  - Touchscreen: stock "mediatek,cap_touch" on I2C1 address 0x5d (and a
+ *    "mediatek,mt6735-touch" node); the mainline-compatible controller type,
+ *    its GPIOs and its supplies are unconfirmed, so i2c1 stays disabled.
+ *  - Buttons: stock uses the MT6735 Keypad controller (keypad@10003000, a key
+ *    matrix) with vendor "mediatek,kpd-*" properties, not discrete gpio-keys;
+ *    there is no MTK keypad driver for this SoC in the tree (and no mainline
+ *    binding for those properties), so neither a keypad nor a gpio-keys node
+ *    is added.
+ *  - PMIC: the MT6328 PMIC sits behind the PMIC wrapper (pwrap), which is not
+ *    described here; hence no regulators, no RTC, no PMIC power/reset keys
+ *    and no vmmc/vqmmc/*-supply properties on the MMC/USB/panel nodes.
+ *  - Storage: the MMC nodes are enabled with the stock bus widths, but the
+ *    in-tree mtk-sd driver has no MT6735 SoC data yet and the pinctrl driver
+ *    is missing, so the MSDC pins cannot be muxed; expect the MMC controllers
+ *    to stay unbound until both are added.
+ *  - Secondary CPUs: on the same SoC family (MT6737T) the community tree
+ *    notes that firmware prevents secondary CPUs from coming up
+ *    (mt6737t-samsung-grandpplte.dts deletes cpu1..cpu3). All four CPUs are
+ *    kept here; if the kernel hangs at "smp: Brought up 1 node", add
+ *    /delete-node/ &cpu1; ... &cpu3; and test again.
+ *  - WiFi/BT (MSDC3 / MT6625L combo): not supported by mainline, mmc3 stays
+ *    disabled.
+ */
