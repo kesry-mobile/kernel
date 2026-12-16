@@ -470,7 +470,10 @@ static ssize_t procDbgLevelWrite(struct file *file, const char *buffer, size_t c
 	UINT_8 *temp = &aucProcBuf[0];
 
 	kalMemSet(aucProcBuf, 0, u4CopySize);
-	if (u4CopySize >= count + 1)
+	/* 主线 fortify 要求拷贝长度可证明不超过目标缓冲区 */
+	if (count >= sizeof(aucProcBuf))
+		u4CopySize = sizeof(aucProcBuf) - 1;
+	else
 		u4CopySize = count;
 
 	if (copy_from_user(aucProcBuf, buffer, u4CopySize)) {
@@ -550,7 +553,10 @@ static ssize_t procTxDoneCfgWrite(struct file *file, const char *buffer, size_t 
 	UINT_8 aucModuleArray[][MODULE_NAME_LENGTH] = {"ARP", "DNS", "TCP", "UDP", "EAPOL", "DHCP", "ICMP"};
 
 	kalMemSet(aucProcBuf, 0, u4CopySize);
-	if (u4CopySize >= count + 1)
+	/* 主线 fortify 要求拷贝长度可证明不超过目标缓冲区 */
+	if (count >= sizeof(aucProcBuf))
+		u4CopySize = sizeof(aucProcBuf) - 1;
+	else
 		u4CopySize = count;
 
 	if (copy_from_user(aucProcBuf, buffer, u4CopySize)) {
@@ -1106,7 +1112,10 @@ static ssize_t cfgWrite(struct file *filp, const char __user *buf, size_t count,
 
 	kalMemSet(aucCfgBuf, '\0', u4CopySize);
 
-	if (u4CopySize >= (count + 1))
+	/* 主线 fortify 要求拷贝长度可证明不超过目标缓冲区 */
+	if (count >= sizeof(aucCfgBuf))
+		u4CopySize = sizeof(aucCfgBuf) - 1;
+	else
 		u4CopySize = count;
 
 	if (copy_from_user(aucCfgBuf, buf, u4CopySize)) {
