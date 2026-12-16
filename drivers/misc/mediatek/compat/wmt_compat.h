@@ -17,6 +17,8 @@
 #include <linux/timer.h>
 #include <linux/sched/debug.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/nl80211.h>
+#include <linux/mmc/card.h>
 #include <linux/time.h>
 #include <linux/timekeeping.h>
 #include <linux/dma-mapping.h>
@@ -68,6 +70,22 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 #endif
 #ifndef del_timer_sync
 #define del_timer_sync(timer) timer_delete_sync(timer)
+#endif
+
+/* 主线 cfg80211 用 enum nl80211_band（NL80211_BAND_*）；原厂 gen2 代码用 IEEE80211_BAND_* */
+#ifndef IEEE80211_BAND_2GHZ
+#define IEEE80211_BAND_2GHZ NL80211_BAND_2GHZ
+#define IEEE80211_BAND_5GHZ NL80211_BAND_5GHZ
+#define IEEE80211_BAND_60GHZ NL80211_BAND_60GHZ
+#define IEEE80211_NUM_BANDS NUM_NL80211_BANDS
+#endif
+
+/* 主线 mmc_card_removed() 只在 drivers/mmc/core/card.h 内部；hif_sdio 用，等价展开 */
+#ifndef MMC_CARD_REMOVED
+#define MMC_CARD_REMOVED (1 << 4)
+#endif
+#ifndef mmc_card_removed
+#define mmc_card_removed(c) ((c) && ((c)->state & MMC_CARD_REMOVED))
 #endif
 
 /* dma_zalloc_coherent 已并入 dma_alloc_coherent（后者返回的内存已清零） */
