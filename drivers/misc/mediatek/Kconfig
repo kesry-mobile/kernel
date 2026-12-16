@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# MediaTek vendor drivers ported to mainline (V168: MT6737T / MT6627 combo).
+# 说明：这些驱动来自原厂 3.18 内核，按主线构建要求做了最小适配；
+# 板级选择（MTK_PLATFORM / chip）由 defconfig 提供。
+
+config MTK_PLATFORM
+	string
+	default "mt6735"
+	help
+	  MediaTek SoC platform folder name (used by vendor driver Makefiles).
+
+source "drivers/misc/mediatek/btif/Kconfig"
+source "drivers/misc/mediatek/connectivity/Kconfig"
