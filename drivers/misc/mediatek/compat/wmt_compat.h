@@ -89,6 +89,13 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 #define mmc_card_removed(c) ((c) && ((c)->state & MMC_CARD_REMOVED))
 #endif
 
+/* 主线 fb.h 已无 FB_EVENT_BLANK（fb blank 通知走别的机制）；原厂 wmt_dev.c 用它做
+ * 亮灭屏回调，兼容层给个旧值，实际主线不会发该事件（回调不触发，仅保证编译）。
+ */
+#ifndef FB_EVENT_BLANK
+#define FB_EVENT_BLANK 0x09
+#endif
+
 /* MODULE_SUPPORTED_DEVICE() 主线已移除（module.h 里不再定义） */
 #ifndef MODULE_SUPPORTED_DEVICE
 #define MODULE_SUPPORTED_DEVICE(name)

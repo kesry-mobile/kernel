@@ -30,7 +30,7 @@
 #include <net/netlink.h>
 #endif
 #if CFG_SUPPORT_WAKEUP_REASON_DEBUG
-#include <mt_sleep.h>
+/* #include <mt_sleep.h>  V168: 原厂 mt_sleep.h 未移植，gl_kal 未使用其中接口 */
 #endif
 
 /*******************************************************************************
@@ -3394,7 +3394,7 @@ UINT_32 kalFileRead(struct file *file, UINT_64 offset, UINT_8 *data, UINT_32 siz
 	oldfs = get_fs();
 	set_fs(get_ds());
 
-	ret = vfs_read(file, data, size, &offset);
+	ret = kernel_read(file, data, size, &offset);
 
 	set_fs(oldfs);
 	return ret;
@@ -3408,7 +3408,7 @@ UINT_32 kalFileWrite(struct file *file, UINT_64 offset, UINT_8 *data, UINT_32 si
 	oldfs = get_fs();
 	set_fs(get_ds());
 
-	ret = vfs_write(file, data, size, &offset);
+	ret = kernel_write(file, data, size, &offset);
 
 	set_fs(oldfs);
 	return ret;
@@ -3901,12 +3901,13 @@ static ssize_t kalMetPortWriteProcfs(struct file *file, const char __user *buffe
 	return count;
 }
 
-const struct file_operations rMetProcCtrlFops = {
-.write = kalMetCtrlWriteProcfs
+/* 主线 proc_create() 用 struct proc_ops */
+const struct proc_ops rMetProcCtrlFops = {
+.proc_write = kalMetCtrlWriteProcfs
 };
 
-const struct file_operations rMetProcPortFops = {
-.write = kalMetPortWriteProcfs
+const struct proc_ops rMetProcPortFops = {
+.proc_write = kalMetPortWriteProcfs
 };
 
 int kalMetInitProcfs(IN P_GLUE_INFO_T prGlueInfo)
