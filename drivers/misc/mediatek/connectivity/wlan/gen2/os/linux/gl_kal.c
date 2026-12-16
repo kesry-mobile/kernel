@@ -30,7 +30,7 @@
 #include <net/netlink.h>
 #endif
 #if CFG_SUPPORT_WAKEUP_REASON_DEBUG
-/* #include <mt_sleep.h>  V168: 原厂 mt_sleep.h 未移植，gl_kal 未使用其中接口 */
+#include <mt_sleep.h>	/* V168: 兼容头（compat/mt_sleep.h） */
 #endif
 
 /*******************************************************************************
@@ -934,7 +934,7 @@ WLAN_STATUS kalRxIndicatePkts(IN P_GLUE_INFO_T prGlueInfo, IN PVOID apvPkts[], I
 
 		STATS_RX_PKT_INFO_DISPLAY(prSkb->data);
 
-		prNetDev->last_rx = jiffies;
+		/* 主线 net_device 已移除 last_rx 字段（统计改用其它机制） */
 		prSkb->protocol = eth_type_trans(prSkb, prNetDev);
 		prSkb->dev = prNetDev;
 		/* DBGLOG_MEM32(RX, TRACE, (PUINT_32)prSkb->data, prSkb->len); */
@@ -956,7 +956,7 @@ WLAN_STATUS kalRxIndicatePkts(IN P_GLUE_INFO_T prGlueInfo, IN PVOID apvPkts[], I
 #endif
 
 		if (!in_interrupt())
-			netif_rx_ni(prSkb);	/* only in non-interrupt context */
+			netif_rx(prSkb);	/* 主线已移除 netif_rx_ni */
 		else
 			netif_rx(prSkb);
 
@@ -1085,11 +1085,17 @@ kalIndicateStatusAndComplete(IN P_GLUE_INFO_T prGlueInfo, IN WLAN_STATUS eStatus
 
 			/* CFG80211 Indication */
 			if (eStatus == WLAN_STATUS_ROAM_OUT_FIND_BEST) {
-				cfg80211_roamed_bss(prGlueInfo->prDevHandler,
-						    bss,
-						    prGlueInfo->aucReqIe,
-						    prGlueInfo->u4ReqIeLength,
-						    prGlueInfo->aucRspIe, prGlueInfo->u4RspIeLength, GFP_KERNEL);
+				{
+				/* 主线 cfg80211_roamed_bss() 已移除，改 cfg80211_roamed(dev, roam_info) */
+				struct cfg80211_roam_info rInfo = {};
+
+				rInfo.req_ie = prGlueInfo->aucReqIe;
+				rInfo.req_ie_len = prGlueInfo->u4ReqIeLength;
+				rInfo.resp_ie = prGlueInfo->aucRspIe;
+				rInfo.resp_ie_len = prGlueInfo->u4RspIeLength;
+				rInfo.links[0].bss = bss;
+				cfg80211_roamed(prGlueInfo->prDevHandler, &rInfo, GFP_KERNEL);
+			}
 			} else {
 				/* to support user space roaming, cfg80211 will change the sme_state to connecting
 				before reassociate */
@@ -1137,7 +1143,8 @@ kalIndicateStatusAndComplete(IN P_GLUE_INFO_T prGlueInfo, IN WLAN_STATUS eStatus
 			UINT_16 u2DeauthReason = prWifiVar->arBssInfo[NETWORK_TYPE_AIS_INDEX].u2DeauthReason;
 			/* CFG80211 Indication */
 			DBGLOG(AIS, INFO, "[wifi] %s cfg80211_disconnected\n", prGlueInfo->prDevHandler->name);
-			cfg80211_disconnected(prGlueInfo->prDevHandler, u2DeauthReason, NULL, 0, GFP_KERNEL);
+			cfg80211_disconnected(prGlueInfo->prDevHandler, u2DeauthReason, NULL, 0,
+					      false, GFP_KERNEL);
 		}
 
 		prGlueInfo->eParamMediaStateIndicated = PARAM_MEDIA_STATE_DISCONNECTED;
@@ -2754,7 +2761,6 @@ VOID kalOsTimerInitialize(IN P_GLUE_INFO_T prGlueInfo, IN PVOID prTimerHandler)
 
 	(void) prTimerHandler;
 	timer_setup(&(prGlueInfo->tickfn), kalTimerTrampoline, 0);
-	prGlueInfo->tickfn.data = (ULONG) prGlueInfo;
 }
 
 /* Todo */
@@ -3956,10 +3962,10 @@ int kalMetRemoveProcfs(void)
 #endif
 UINT_64 kalGetBootTime(void)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 	UINT_64 bootTime = 0;
 
-	get_monotonic_boottime(&ts);
+	ktime_get_boottime_ts64(&ts);
 	/* we assign ts.tv_sec to bootTime first, then multiply USEC_PER_SEC
 	   this will prevent multiply result turn to a negative value on 32bit system */
 	bootTime = ts.tv_sec;
@@ -4081,12 +4087,12 @@ INT_32 kalHaltLock(UINT_32 waitMs)
 				"kalIoctl was executed longer than %u ms, show backtrace of tx_thread!\n",
 				kalGetTimeTick() - rHaltCtrl.u4HoldStart);
 			if (prGlueInfo)
-				show_stack(prGlueInfo->main_thread, NULL);
+				show_stack(prGlueInfo->main_thread, NULL, KERN_DEFAULT);
 		} else {
 			DBGLOG(INIT, ERROR, "halt lock held by %s pid %d longer than %u ms!\n",
 				rHaltCtrl.owner->comm, rHaltCtrl.owner->pid,
 				kalGetTimeTick() - rHaltCtrl.u4HoldStart);
-			show_stack(rHaltCtrl.owner, NULL);
+			show_stack(rHaltCtrl.owner, NULL, KERN_DEFAULT);
 		}
 		return i4Ret;
 	}
