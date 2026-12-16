@@ -14,6 +14,8 @@
 #include <linux/io.h>
 #include <linux/errno.h>
 #include <linux/jiffies.h>
+#include <linux/timer.h>
+#include <linux/sched/debug.h>
 #include <linux/time.h>
 #include <linux/timekeeping.h>
 #include <linux/dma-mapping.h>

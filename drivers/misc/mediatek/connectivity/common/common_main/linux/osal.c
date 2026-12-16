@@ -309,7 +309,8 @@ UINT16 osal_crc16(const PUINT8 buffer, const UINT32 length)
 
 VOID osal_thread_show_stack(P_OSAL_THREAD pThread)
 {
-	return show_stack(pThread->pThread, NULL);
+	/* 主线 show_stack() 多了 loglvl 参数 */
+	show_stack(pThread->pThread, NULL, KERN_DEFAULT);
 }
 
 /*
@@ -629,7 +630,6 @@ INT32 osal_timer_create(P_OSAL_TIMER pTimer)
 	struct timer_list *timer = &pTimer->timer;
 
 	timer_setup(timer, osal_timer_trampoline, 0);
-	timer->data = (unsigned long)pTimer;
 	return 0;
 }
 
