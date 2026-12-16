@@ -262,7 +262,7 @@ int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 	ASSERT(wiphy);
 
 	do {
-		if ((wiphy == NULL) || (ndev == NULL) || (sinfo == NULL) || (mac == NULL))
+		if ((wiphy == NULL) || (wdev == NULL) || (sinfo == NULL) || (mac == NULL))
 			break;
 
 		DBGLOG(P2P, INFO, "mtk_p2p_cfg80211_get_station\n");
@@ -972,11 +972,11 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
 		timeout = wait_for_completion_timeout(&prGlueInfo->rP2pReq, msecs_to_jiffies(2000));
 		if (timeout == 0) {
 			DBGLOG(P2P, INFO, "wait mgmt tx done timeout cookie 0x%llx and mgmt_tx status: false\n",
-				*cookie);
+				cookie);
 
 			/* Indicate mgmt_tx status return. */
 			kalP2PIndicateMgmtTxStatus(prGlueInfo,
-						   *cookie,
+						   cookie,
 						   false,
 						   prMgmtFrame->prPacket, (UINT_32) prMgmtFrame->u2FrameLength);
 
