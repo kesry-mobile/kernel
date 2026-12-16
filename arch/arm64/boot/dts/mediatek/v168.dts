@@ -184,3 +184,10 @@
  *  - WiFi/BT (MSDC3 / MT6625L combo): not supported by mainline, mmc3 stays
  *    disabled.
  */
+
+/*
+ * V168: WMT/WiFi(gen2 AHB)/BT(GPS via BTIF)/CONSYS 节点 + PMIC LDO 占位。
+ * 放在文件末尾：v168-wmt.dtsi 用 &{/reserved-memory/consys-reserve-memory} 给上面的
+ * 预留内存节点补 compatible（原厂 consys 驱动靠它取 gConEmiPhyBase）。
+ */
+#include "v168-wmt.dtsi"

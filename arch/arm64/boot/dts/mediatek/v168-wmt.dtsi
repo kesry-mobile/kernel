@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * V168 (MT6737T/MT6735 + MT6627 RF/FM die) 的 WMT/STP/BTIF/WiFi/GPS 设备树草案
+ *
+ * 用法：在 arch/arm64/boot/dts/mediatek/v168.dts 的末尾（&reserved_memory 块
+ * 之后）加入：
+ *
+ *     #include "v168-wmt.dtsi"
+ *
+ * 必须放在文件末尾：下面用 &{/reserved-memory/consys-reserve-memory} 给
+ * v168.dts 里已有的 consys 预留内存节点补 compatible，而 dtc 的 &{/path}
+ * 引用是在解析时立即解析的，被引用的节点必须先出现。
+ *
+ * 依据：
+ *  - 原机 DTB：v168-ci/artifacts/boot/dtb/dtb0.dts
+ *  - 原厂 3.18 源码：temp/mtk-lcm（与 kernel 296a25219/ce852ae92 搬入的
+ *    drivers/misc/mediatek/{connectivity,btif} 是同一份代码）
+ *  - 主线现状：kernel 分支 v168-7.3.9，drivers/misc/mediatek/connectivity 已
+ *    搬入 WMT/STP/GPS/WLAN(gen2)/BTIF，但 PMIC、pinctrl-mt6735 等仍缺
+ *
+ * 每个节点/属性的依据写在旁边；更完整的映射表、缺口和不确定点见
+ * temp/wmt-dts/REPORT.md。
+ *
+ * 说明：当前没有对应驱动的节点即使 status = "okay" 也不会绑定，不影响启动；
+ * 只有 mtk_wmt（consys）、btif、wifi、gps 这几个已经搬入的驱动会去匹配。
+ */
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/clock/mediatek,mt6735-pericfg.h>
+#include <dt-bindings/clock/mediatek,mt6735-infracfg.h>
+#include <dt-bindings/power/mediatek,mt6735-power-controller.h>
+
+/ {
+	/*
+	 * MT6328 PMIC LDO 占位（原机 DTS：mt_pmic_regulator / ldo_vcn18、
+	 * ldo_vcn28、ldo_vcn33_bt、ldo_vcn33_wifi）。
+	 *
+	 * 主线目前没有 MT6735 的 pwrap 驱动，也没有 MT6328 regulator 驱动
+	 * （mt6397-core 只创建了 of_compatible = "mediatek,mt6328-regulator"
+	 * 的 cell，没有驱动匹配它）。所以这里用 regulator-fixed 只满足
+	 * mtk_wmt_probe() 的 regulator_get("vcn18"/"vcn28"/"vcn33_bt"/
+	 * "vcn33_wifi") 和 supply phandle 解析，并不会真的开关 PMIC LDO：
+	 *  - 如果 bootloader 没把这些 LDO 打开，WiFi/BT/GPS 仍然上不了电；
+	 *  - 原厂驱动上电时还会调用 pmic_set_register_value() /
+	 *    mt6325_upmu_set_rg_vcn33_on_ctrl() 切 LDO 模式，这些是 vendor
+	 *    PMIC API，主线没有实现（需要 pwrap + MT6328 驱动或兼容 stub）。
+	 *
+	 * 电压/ramp 取自原机 DTS：
+	 *   vcn18      1800000            ramp 0x2c  = 44us
+	 *   vcn28      2800000            ramp 0x108 = 264us
+	 *   vcn33_bt   3300000 .. 3600000 ramp 0x108 = 264us
+	 *   vcn33_wifi 3300000 .. 3600000 ramp 0x108 = 264us
+	 */
+	vcn18: regulator-vcn18 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcn18";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-enable-ramp-delay = <44>;
+		regulator-always-on;
+	};
+
+	vcn28: regulator-vcn28 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcn28";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		regulator-enable-ramp-delay = <264>;
+		regulator-always-on;
+	};
+
+	vcn33_bt: regulator-vcn33-bt {
+		compatible = "regulator-fixed";
+		regulator-name = "vcn33_bt";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3600000>;
+		regulator-enable-ramp-delay = <264>;
+		regulator-always-on;
+	};
+
+	vcn33_wifi: regulator-vcn33-wifi {
+		compatible = "regulator-fixed";
+		regulator-name = "vcn33_wifi";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3600000>;
+		regulator-enable-ramp-delay = <264>;
+		regulator-always-on;
+	};
+
+	/*
+	 * 临时 shim：原厂 mtk_wmt_probe() 无条件
+	 *     devm_clk_get(&pdev->dev, "conn")
+	 * 并把它当 SCP_SYS_CONN 时钟（vendor scpsys clock 3），拿不到就
+	 * return PTR_ERR()，而且后面 mtk_wcn_consys_hw_reg_ctrl() 会直接
+	 * clk_prepare_enable() 这个指针。主线没有 SCP_SYS_CONN 时钟，等价物
+	 * 是 CONN 电源域（见下面 consys 的 power-domains）。
+	 *
+	 * 这里给一个 dummy fixed-clock，让未改动的原厂驱动至少能 probe。
+	 * 驱动适配后应删掉 conn_clk 和 consys 的 "conn" clocks 项，只用
+	 * power-domains；否则真实功耗由原厂驱动自己写的 SPM 寄存器控制，
+	 * genpd 与它可能重复/冲突（见 REPORT.md）。
+	 */
+	conn_clk: conn-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+	};
+};
+
+/*
+ * consys 预留内存：原机 DTB（dtb0.dts:181-186）有
+ * compatible = "mediatek,consys-reserve-memory"；主线 v168.dts 里已有节点
+ * （size 1MiB / alignment 2MiB / no-map），但漏了 compatible。原厂驱动用
+ *     RESERVEDMEM_OF_DECLARE(reserve_memory_test,
+ *                            "mediatek,consys-reserve-memory",
+ *                            reserve_memory_consys_fn)
+ * 取 gConEmiPhyBase；没有这个 compatible，gConEmiPhyBase 为 0，
+ * mtk_wcn_consys_hw_pwr_on() 会直接报
+ * "EMI base address is invalid, CONNSYS can not be powered on!" 并返回 -1。
+ *
+ * 这里按路径引用已有节点补属性，避免重复定义同名节点。保留 v168.dts 里
+ * 的 size/alignment 不动（原机就是 1MiB；原厂 binding 示例写 2MiB，但
+ * 只有启用 MTK_GPS_EMI 才需要第二 MiB，见 REPORT.md）。
+ */
+&{/reserved-memory/consys-reserve-memory} {
+	compatible = "mediatek,consys-reserve-memory";
+};
+
+&{/soc} {
+	/*
+	 * CONSYS（MT6735/MT6737T 的 WiFi/BT/GPS 数字基带，外挂 MT6627
+	 * RF/FM die；vendor 走 CONSYS_6735 / WMT_CHIP_TYPE_SOC 路径）。
+	 *
+	 * 属性依据（逐条对应原厂 mtk_wcn_consys_hw.c / wmt_plat_alps.c）：
+	 *  - compatible "mediatek,mt6735-consys"：
+	 *      mtk_wcn_consys_hw.c apwmt_of_ids[] + of_find_compatible_node()；
+	 *      原机 DTS consys@18070000。
+	 *  - reg 4 项顺序：of_iomap(node, 0..3) 依次赋给
+	 *      mcu_base / ap_rgu_base / topckgen_base / spm_base
+	 *      （mtk_wcn_consys_hw.c:1124-1134，binding
+	 *      Documentation/devicetree/bindings/consys/mediatek-consys.txt）：
+	 *        0: 0x18070000 0x200  CONN_MCU_CONFIG_BASE（chip id +0x08、
+	 *                              ACR +0x110、ROM/RAM delsel +0x114、
+	 *                              CPUPCR +0x160）
+	 *        1: 0x10212000 0x100  AP_RGU_BASE（toprgu，+0x18 bit12 = CONN
+	 *                              CPU SW reset，key 0x88<<24）
+	 *        2: 0x10000000 0x2000 vendor 叫 "TOPCKGEN_BASE"，实际是
+	 *                              infracfg_ao（+0x220/+0x228 TOPAXI
+	 *                              protect、+0x320 EMI mapping、
+	 *                              +0x700 AP2CONN OSC EN）；主线 topckgen
+	 *                              在 0x10210000，不要搞混
+	 *        3: 0x10006000 0x1000 SPM_BASE（+0x0 PWRON_CONFG_EN=0x0b160001、
+	 *                              +0x280 CONN_PWR_CON、+0x60c/+0x610 ACK）
+	 *    注意 reg[1]/reg[2]/reg[3] 分别与主线 toprgu、infracfg、scpsys
+	 *    节点重叠；DT 允许重叠映射，原厂驱动按 reg 顺序 of_iomap 即可。
+	 *  - interrupts 顺序：原厂 wmt_plat_alps.c:499 用
+	 *      irq_of_parse_and_map(node, 0) 取 BGF_EINT，并读 interrupts 第 3
+	 *      个 cell 当触发标志；binding 注释写明 index0=BGF_EINT(227)、
+	 *      index1=WDT_EINT(225)。原机 DTS 是 <0 0xe3 8 0 0xe1 8>。
+	 *      cm-14.1 驱动只用了 index 0；WDT_EINT 保留给以后 coredump/WDT。
+	 *  - clocks "conn" / "bus"：
+	 *      mtk_wmt_probe() 用 devm_clk_get("conn")/("bus")。
+	 *      vendor "conn" = SCP_SYS_CONN（scpsys clock 3）→ 主线用
+	 *      power-domains = <&spm MT6735_POWER_DOMAIN_CONN> + dummy conn_clk；
+	 *      vendor "bus" = INFRA_CONNMCU_BUS（infrasys 11）→ 主线
+	 *      CLK_INFRA_CONNMCU_BUS（infracfg id 10）。
+	 *  - supplies：mtk_wmt_probe() regulator_get() 四个名字；原机 DTS
+	 *      vcn18/vcn28/vcn33_bt/vcn33_wifi。
+	 *  - pinctrl：原厂驱动 probe 会 devm_pinctrl_get()，还需要
+	 *      "gps_lna_state_init/oh/ol" 三个状态（GPIO61）；主线没有
+	 *      pinctrl-mt6735，本草案先不放 pinctrl 属性，见文件末尾注释。
+	 */
+	consys: consys@18070000 {
+		compatible = "mediatek,mt6735-consys";
+		reg = <0 0x18070000 0 0x200>,	/* CONN_MCU_CONFIG_BASE */
+		      <0 0x10212000 0 0x100>,	/* AP_RGU_BASE */
+		      <0 0x10000000 0 0x2000>,	/* vendor TOPCKGEN_BASE == infracfg_ao */
+		      <0 0x10006000 0 0x1000>;	/* SPM_BASE */
+		reg-names = "mcu", "ap_rgu", "topckgen", "spm";
+		interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,	/* BGF_EINT */
+			     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;	/* WDT_EINT */
+		interrupt-names = "bgf", "wdt";
+		clocks = <&conn_clk>, <&infracfg CLK_INFRA_CONNMCU_BUS>;
+		clock-names = "conn", "bus";
+		power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
+		vcn18-supply = <&vcn18>;
+		vcn28-supply = <&vcn28>;
+		vcn33_bt-supply = <&vcn33_bt>;
+		vcn33_wifi-supply = <&vcn33_wifi>;
+		status = "okay";
+	};
+
+	/*
+	 * WiFi AHB HIF（gen2 / CONSYS_6735）。
+	 *
+	 *  - compatible "mediatek,wifi"：
+	 *      wlan/gen2/os/linux/hif/ahb/ahb.c apwifi_of_ids[] +
+	 *      glBusSetIrq() of_find_compatible_node("mediatek,wifi")。
+	 *      注意：原机 DTB 和 temp/mtk-lcm 源码都是小写 "mediatek,wifi"，
+	 *      但原机内核二进制里的字符串是 "mediatek,WIFI"（大写），见
+	 *      REPORT.md 的不确定点；主线按 DTB/源码用小写。
+	 *  - reg 0x180f0000 0x5c：原机 DTS；原厂驱动只用它做文档，实际
+	 *      HIF_DRV_BASE 硬编码 0x180f0000（hif.h），另外还硬编码
+	 *      CONN_MCU_DRV_BASE 0x18070000、AP_MCU_DRV_BASE 0x18090000、
+	 *      AP_DMA_HIF_BASE 0x11000080（DT 模式）。新驱动应把这些放进
+	 *      reg/reg-names。
+	 *  - interrupts GIC_SPI 226 (0xe2) LEVEL_LOW：原机 DTS；
+	 *      glBusSetIrq() irq_of_parse_and_map(node, 0) + 读 flag。
+	 *  - clocks "wifi-dma"：原机 DTS <perisys 0xd> = vendor PERI_APDMA；
+	 *      主线 CLK_PERI_APDMA（pericfg id 12）。ahb.c glSetHifInfo() 用
+	 *      devm_clk_get("wifi-dma")，ahb_pdma.c 里 clk_prepare_enable()。
+	 *      这不是 WiFi 自己的时钟，而是 AP DMA（APDMA）门的时钟。
+	 *  - 不是 SDIO：gen2 的 MTK_WCN_HIF_SDIO=0，只编了 AHB HIF；MSDC3
+	 *      在原机 DTB 里虽然是 SDIO 配置，但不是 V168 的 WiFi 数据通路。
+	 */
+	wifi: wifi@180f0000 {
+		compatible = "mediatek,wifi";
+		reg = <0 0x180f0000 0 0x5c>;
+		interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "wifi";
+		clocks = <&pericfg CLK_PERI_APDMA>;
+		clock-names = "wifi-dma";
+		status = "okay";
+	};
+
+	/*
+	 * BTIF（BT/GPS/FM 的 STP 公共接口，不是 UART）。
+	 *
+	 *  - compatible "mediatek,btif"：btif/common/mtk_btif.c apbtif_of_ids[]；
+	 *      btif/common/btif_plat.c of_find_compatible_node("mediatek,btif")。
+	 *  - reg 0x1100c000 0x1000、interrupts GIC_SPI 90 (0x5a) LEVEL_LOW：
+	 *      原机 DTS；btif_plat.c 用 irq_of_parse_and_map(node, 0) + of_iomap(node, 0)。
+	 *  - clocks "btifc" + "apdmac"：原机 DTS <perisys 0x17>, <perisys 0xd>
+	 *      = vendor PERI_BTIF / PERI_APDMA；主线 CLK_PERI_BTIF /
+	 *      CLK_PERI_APDMA。btif_plat.c hal_btif_clk_get_and_prepare() 用
+	 *      devm_clk_get("btifc") 和 ("apdmac")。
+	 *  - 原厂 6620_launcher 对 SOC（0x6735）把默认 STP mode 设为 3
+	 *      （BTIF），kernel 里也只有 STP-BTIF 的日志/符号，所以
+	 *      BT/GPS/FM 的 STP 都走这里。
+	 */
+	btif: btif@1100c000 {
+		compatible = "mediatek,btif";
+		reg = <0 0x1100c000 0 0x1000>;
+		interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "btif";
+		clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
+		clock-names = "btifc", "apdmac";
+		status = "okay";
+	};
+
+	/*
+	 * BTIF 的 TX/RX DMA 通道：btif/common/btif_dma_plat.c 按 compatible
+	 * "mediatek,btif_tx"/"mediatek,btif_rx" 查节点，用
+	 * irq_of_parse_and_map(node, 0) 和 of_iomap(node, 0)。
+	 * 原机 DTS：reg 0x11000880/0x11000900 各 0x80，
+	 * interrupts 0x71 (113) / 0x72 (114)。
+	 * 注意原机 DTB 里 APDMA 节点 dma@11000000 也用 GIC_SPI 114，
+	 * 与 btif_rx 相同；原厂 btif 驱动只用 btif_rx 的 114，不注册 ap_dma。
+	 */
+	btif_tx: btif_tx@11000880 {
+		compatible = "mediatek,btif_tx";
+		reg = <0 0x11000880 0 0x80>;
+		interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	btif_rx: btif_rx@11000900 {
+		compatible = "mediatek,btif_rx";
+		reg = <0 0x11000900 0 0x80>;
+		interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	/*
+	 * GPS：控制面平台驱动（sysfs: /sys/class/gpsdrv/gps/*），没有
+	 * reg/irq/clocks；GPS 数据面走 STP 的 GPS_TASK_INDX（/dev/stpgps），
+	 * 底层仍然是 BTIF，所以不是独立 UART。
+	 *
+	 * compatible 写了两个：
+	 *  - "mediatek,mt3326-gps"：原机 DTS 和原机内核二进制里的字符串；
+	 *  - "mediatek,gps"：temp/mtk-lcm 与 kernel 搬入的 gps/gps.c
+	 *    apgps_of_ids[] 实际匹配的字符串。
+	 * of_match 会检查节点 compatible 列表里的每一项，所以两者都写可以同时
+	 * 兼容原机驱动和搬入的 cm-14.1 驱动。
+	 */
+	gps: gps {
+		compatible = "mediatek,mt3326-gps", "mediatek,gps";
+		status = "okay";
+	};
+
+	/*
+	 * AP DMA（文档用，先不建节点）：
+	 *  - WiFi AHB PDMA：AP_DMA_HIF_BASE = 0x11000080（HIF0，DT 模式）
+	 *  - BTIF TX/RX DMA：0x11000880 / 0x11000900
+	 *  - 原机 DTS 另有 dma@11000000（compatible "mediatek,ap_dma"，
+	 *    reg 0x11000000 0x1000，interrupts GIC_SPI 114），与 btif_rx 的
+	 *    IRQ 相同。主线没有 APDMA 驱动；等以后写 APDMA 驱动时再建节点，
+	 *    并确认 114 是否需要 IRQF_SHARED。
+	 *
+	 * apdma: dma@11000000 {
+	 *	compatible = "mediatek,ap_dma";
+	 *	reg = <0 0x11000000 0 0x1000>;
+	 *	interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_LOW>;
+	 * };
+	 */
+
+	/*
+	 * GPS EMI（可选，先不建节点）：
+	 *  - compatible "mediatek,gps_emi-v1"（gps/gps_emi.c apgps_of_ids[]）；
+	 *  - 原机 DTS 没有这个节点，原机内核二进制里也没有 gps_emi 字符串；
+	 *  - 它需要 gConEmiPhyBase + 1MiB（也就是 consys 预留区要 2MiB）和
+	 *    /system/etc/firmware/MNL.bin。当前 consys 预留只有 1MiB，
+	 *    kernel defconfig 却开了 CONFIG_MTK_GPS_EMI=y，建议先关掉
+	 *    CONFIG_MTK_GPS_EMI（或把预留加到 2MiB 再启用本节点）。
+	 *
+	 * gps_emi: gps_emi {
+	 *	compatible = "mediatek,gps_emi-v1";
+	 *	status = "okay";
+	 * };
+	 */
+};
+
+/*
+ * UART / pinctrl：原机 DTB 把 uart1、uart2 都设为 okay，但 CONSYS_6735
+ * 的 WMT/STP 默认走 BTIF（6620_launcher 的 SOC 分支默认 STP mode = 3），
+ * 内核里也只有 STP-BTIF 的日志/符号；init.project.rc 里
+ * "/dev/ttyMT2 for Connectivity BT/FM/GPS usage" 是通用模板，V168 上
+ * ttyMT2 不参与 WMT。uart0 已经是调试控制台（v168.dts）。
+ *
+ * 所以这里不打开 uart1/uart2。只有改用 STP-UART 模式时才需要（并且要
+ * pinctrl-mt6735 把引脚 mux 成 UART）：
+ *
+ *	&uart2 { status = "okay"; };	// /dev/ttyMT2, RX GPIO57 / TX GPIO58
+ *	&uart1 { status = "okay"; };	// RX GPIO76 / TX GPIO77
+ *
+ * pinctrl：主线还没有 pinctrl-mt6735 驱动和 mt6735 pinfunc 头文件（pio 节点
+ * 在 mt6735.dtsi 里已经描述，但没有驱动绑定）。原机 DTS 的 consys pinctrl：
+ *
+ *	pinctrl-names = "default", "gps_lna_state_init",
+ *			"gps_lna_state_oh", "gps_lna_state_ol";
+ *	pinctrl-0 = <&consys_pins_default>;	// 空状态
+ *	pinctrl-1 = <&gpslna_pins_init>;	// GPIO61 (0x3d) output-low, bias-disable
+ *	pinctrl-2 = <&gpslna_pins_oh>;		// GPIO61 output-high
+ *	pinctrl-3 = <&gpslna_pins_ol>;		// GPIO61 output-low
+ *
+ * 注意：原厂 mtk_wmt_probe() 无条件 devm_pinctrl_get()，节点上没有
+ * pinctrl-0 时主线 pinctrl_dt_to_map() 返回 -ENODEV，probe 会失败；而
+ * wmt_plat_gps_lna_ctrl() 里 pinctrl_lookup_state() 找不到状态时主线返回
+ * ERR_PTR(-ENODEV)，原厂代码却用 "NULL ==" 判断，随后会把 ERR_PTR 传给
+ * pinctrl_select_state()（会解引用，可能 crash）。因此：
+ *  - 在 pinctrl-mt6735 落地前，建议先改驱动：pinctrl 改为可选，
+ *    lookup 用 IS_ERR() 判断，GPS LNA 失败不要影响 consys 上电；
+ *  - pinctrl-mt6735 + pinfunc 落地后，再把上面的 pinctrl-* 加到 &consys。
+ *
+ * 注意原厂参考板 fih6737m_65_n1.dts 的 GPS LNA 用 GPIO79，而 V168 的原机
+ * DTB 是 GPIO61（0x3d00），以 V168 为准。
+ */
+
+/*
+ * MSDC3/SDIO：原机 DTB 把 msdc3 设为 okay（4-bit、50MHz、non-removable、
+ * host_function = SDIO），但原厂 WLAN gen2 只有 AHB HIF（wifi@180f0000），
+ * 没有 SDIO HIF；WMT 的 STP 也走 BTIF。因此 msdc3 不是 V168 的 WiFi 通路，
+ * 主线保持 disabled（mt6735.dtsi 里本来就是 disabled）。如果以后确认它是
+ * SDIO WiFi，还需要 mtk-sd 的 MT6735 SoC 数据 + MSDC3 pinmux。
+ */
