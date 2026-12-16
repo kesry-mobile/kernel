@@ -72,8 +72,10 @@ enum {
 };
 #define MTK_WIFI_COMMAND_MAX    (__STP_DBG_COMMAND_MAX - 1)
 
+/* 主线 genl_family 不再用 GENL_ID_GENERATE（id 由 genl_register_family 分配），
+ * 且 genl_register_family_with_ops() 已移除，改为在注册前填 ops/n_ops。
+ */
 static struct genl_family stp_dbg_gnl_family = {
-	.id = GENL_ID_GENERATE,
 	.hdrsize = 0,
 	.name = STP_DBG_FAMILY_NAME,
 	.version = 1,
@@ -1468,7 +1470,9 @@ static _osal_inline_ VOID stp_dbg_nl_init(VOID)
 
 	}
 #endif
-	if (genl_register_family_with_ops(&stp_dbg_gnl_family, stp_dbg_gnl_ops_array) != 0)
+	stp_dbg_gnl_family.ops = stp_dbg_gnl_ops_array;
+	stp_dbg_gnl_family.n_ops = ARRAY_SIZE(stp_dbg_gnl_ops_array);
+	if (genl_register_family(&stp_dbg_gnl_family) != 0)
 		STP_DBG_ERR_FUNC("%s(): GE_NELINK family registration fail\n", __func__);
 }
 

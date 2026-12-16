@@ -1074,8 +1074,11 @@ static int p2pStop(IN struct net_device *prDev)
 	}
 	GLUE_RELEASE_SPIN_LOCK(prGlueInfo, SPIN_LOCK_NET_DEV);
 
-	if (prScanRequest)
-		cfg80211_scan_done(prScanRequest, TRUE);
+	if (prScanRequest) {
+		struct cfg80211_scan_info info = { .aborted = true };
+
+		cfg80211_scan_done(prScanRequest, &info);
+	}
 #if 0
 
 	/* 1. stop TX queue */

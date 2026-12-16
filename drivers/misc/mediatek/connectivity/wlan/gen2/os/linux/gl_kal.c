@@ -1159,8 +1159,11 @@ kalIndicateStatusAndComplete(IN P_GLUE_INFO_T prGlueInfo, IN WLAN_STATUS eStatus
 		/* 2. then CFG80211 Indication */
 		DBGLOG(SCN, TRACE, "[ais] scan complete %p %d %d\n", prScanRequest, ScanCnt, ScanDoneFailCnt);
 
-		if (prScanRequest != NULL)
-			cfg80211_scan_done(prScanRequest, FALSE);
+		if (prScanRequest != NULL) {
+			struct cfg80211_scan_info info = { .aborted = false };
+
+			cfg80211_scan_done(prScanRequest, &info);
+		}
 		break;
 	case WLAN_STATUS_CONNECT_INDICATION:
 		prBssDesc = prGlueInfo->prAdapter->rWifiVar.rAisFsmInfo.prTargetBssDesc;
@@ -3979,7 +3982,9 @@ VOID kalSchedScanResults(IN P_GLUE_INFO_T prGlueInfo)
 {
 	ASSERT(prGlueInfo);
 
-	cfg80211_sched_scan_results(priv_to_wiphy(prGlueInfo));
+	cfg80211_sched_scan_results(priv_to_wiphy(prGlueInfo),
+				    prGlueInfo->prSchedScanRequest ?
+				    prGlueInfo->prSchedScanRequest->reqid : 0);
 
 }
 

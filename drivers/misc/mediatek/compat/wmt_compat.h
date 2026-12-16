@@ -89,6 +89,11 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 #define mmc_card_removed(c) ((c) && ((c)->state & MMC_CARD_REMOVED))
 #endif
 
+/* MODULE_SUPPORTED_DEVICE() 主线已移除（module.h 里不再定义） */
+#ifndef MODULE_SUPPORTED_DEVICE
+#define MODULE_SUPPORTED_DEVICE(name)
+#endif
+
 /* dma_zalloc_coherent 已并入 dma_alloc_coherent（后者返回的内存已清零） */
 #define dma_zalloc_coherent(dev, size, handle, flag) \
 	dma_alloc_coherent(dev, size, handle, flag)
