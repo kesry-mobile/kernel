@@ -1,0 +1,42 @@
+# ==== 凭据：禁止提交 ====
+security/
+.github_token
+*.token
+*.pat
+.git-credentials
+
+# ==== 临时目录 ====
+temp/
+
+# ==== 内核构建产物 ====
+/out/
+/build/
+*.o
+*.o.*
+*.ko
+*.mod
+*.mod.c
+*.cmd
+*.a
+*.so
+*.elf
+vmlinux
+vmlinux.o
+System.map
+Module.symvers
+modules.order
+.config
+.config.old
+*.dtb
+.dtb
+include/config/
+include/generated/
+arch/*/include/generated/
+*.log
+
+# ==== 编辑器 / 系统 ====
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
