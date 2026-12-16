@@ -908,7 +908,10 @@ static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
 	UINT_32 u4CopySize = sizeof(aucProcBuf);
 
 	kalMemSet(aucProcBuf, 0, u4CopySize);
-	if (u4CopySize >= count+1)
+	/* 主线 fortify 要求拷贝长度可证明不超过目标缓冲区 */
+	if (count >= sizeof(aucProcBuf))
+		u4CopySize = sizeof(aucProcBuf) - 1;
+	else
 		u4CopySize = count;
 
 	if (copy_from_user(aucProcBuf, buffer, u4CopySize)) {
