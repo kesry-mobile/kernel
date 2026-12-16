@@ -4,6 +4,15 @@
 # 说明：这些驱动来自原厂 3.18 内核，按主线构建要求做了最小适配；
 # 板级选择（MTK_PLATFORM / chip）由 defconfig 提供。
 
+config ARCH_MT6735
+	bool
+	default y
+	depends on ARCH_MEDIATEK
+	help
+	  Compatibility symbol for the ported MediaTek vendor drivers: both their
+	  Makefiles and C code test CONFIG_ARCH_MT6735 (SRAM size option, consys
+	  register offsets, PDMA setup, ...).  Mainline has ARCH_MEDIATEK instead.
+
 config MTK_PLATFORM
 	string
 	default "mt6735"
