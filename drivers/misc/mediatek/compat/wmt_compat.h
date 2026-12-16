@@ -17,6 +17,7 @@
 #include <linux/timer.h>
 #include <linux/sched/debug.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/sched/clock.h>
 #include <linux/nl80211.h>
 #include <linux/mmc/card.h>
 #include <linux/time.h>
