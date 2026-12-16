@@ -1090,7 +1090,10 @@ VOID kalP2PGOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliS
 		prP2pGlueInfo = prGlueInfo->prP2PInfo;
 
 		if (fgIsNew) {
-			rStationInfo.filled = STATION_INFO_ASSOC_REQ_IES;
+			/* 主线没有 ASSOC_REQ_IES 的 filled 位：只要 assoc_req_ies_len
+			 * 非 0，cfg80211 会自动带 NL80211_ATTR_IE，因此这里不设位。
+			 */
+			rStationInfo.filled = 0;
 			rStationInfo.generation = ++prP2pGlueInfo->i4Generation;
 
 			rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
