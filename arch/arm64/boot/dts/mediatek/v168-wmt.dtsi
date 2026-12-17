@@ -7,9 +7,8 @@
  *
  *     #include "v168-wmt.dtsi"
  *
- * 必须放在文件末尾：下面用 &{/reserved-memory/consys-reserve-memory} 给
- * v168.dts 里已有的 consys 预留内存节点补 compatible，而 dtc 的 &{/path}
- * 引用是在解析时立即解析的，被引用的节点必须先出现。
+ * 放在 v168.dts 末尾 include；预留内存节点（含 consys 的 compatible）已
+ * 直接写在 v168.dts 的 &reserved_memory 里，本文件不再用 &{/path} 覆盖。
  *
  * 依据：
  *  - 原机 DTB：v168-ci/artifacts/boot/dtb/dtb0.dts
@@ -108,23 +107,11 @@
 };
 
 /*
- * consys 预留内存：原机 DTB（dtb0.dts:181-186）有
- * compatible = "mediatek,consys-reserve-memory"；主线 v168.dts 里已有节点
- * （size 1MiB / alignment 2MiB / no-map），但漏了 compatible。原厂驱动用
- *     RESERVEDMEM_OF_DECLARE(reserve_memory_test,
- *                            "mediatek,consys-reserve-memory",
- *                            reserve_memory_consys_fn)
- * 取 gConEmiPhyBase；没有这个 compatible，gConEmiPhyBase 为 0，
- * mtk_wcn_consys_hw_pwr_on() 会直接报
- * "EMI base address is invalid, CONNSYS can not be powered on!" 并返回 -1。
- *
- * 这里按路径引用已有节点补属性，避免重复定义同名节点。保留 v168.dts 里
- * 的 size/alignment 不动（原机就是 1MiB；原厂 binding 示例写 2MiB，但
- * 只有启用 MTK_GPS_EMI 才需要第二 MiB，见 REPORT.md）。
+ * consys 预留内存的 compatible 现在直接写在 v168.dts 的 &reserved_memory 里
+ * （ram_console/pstore/minirdump/ccci 等节点也一并补齐了 compatible 与
+ * no-map 属性，对齐原机 DTB），这里不再重复设置，避免 dtc duplicate property。
  */
-&{/reserved-memory/consys-reserve-memory} {
-	compatible = "mediatek,consys-reserve-memory";
-};
+
 
 &{/soc} {
 	/*

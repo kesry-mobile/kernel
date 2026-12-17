@@ -55,41 +55,72 @@
  * areas which LK may still write to - keep the kernel away from them.
  */
 &reserved_memory {
+	/*
+	 * 以下节点与属性逐一对应原机 DTB（artifacts/boot/dtb/dtb0.dts 的
+	 * reserved-memory 块，7 个节点）。原厂内核靠 compatible 匹配驱动：
+	 *   - mediatek,ram_console / mediatek,pstore / mediatek,minirdump：
+	 *     ram_console、pstore、minirdump（崩溃日志/小内存转储）驱动；
+	 *   - mediatek,reserve-memory-ccci_md1 / md3：CCCI（modem）保留内存；
+	 *   - atf 节点（mt6735.dtsi 的 atf_mem）补 MTK ATF compatible。
+	 * 主线目前没有这些 vendor 驱动（只有 consys 的 RESERVEDMEM_OF_DECLARE），
+	 * 加 compatible 不会绑定任何驱动，只是让以后移植 vendor 驱动时能找到节点。
+	 *
+	 * no-map：原机对 ram_console/pstore/minirdump **不设** no-map（允许内核
+	 * 建立可缓存映射，驱动要读写这段内存），这里跟随原机；atf/ccci/consys
+	 * 保持 no-map（OS 不得映射）。
+	 */
 	ram_console@43f00000 {
+		compatible = "mediatek,ram_console";
 		reg = <0 0x43f00000 0 0x10000>;
-		no-map;
 	};
 
 	pstore@43f10000 {
+		compatible = "mediatek,pstore";
 		reg = <0 0x43f10000 0 0xe0000>;
-		no-map;
 	};
 
 	minirdump@43ff0000 {
+		compatible = "mediatek,minirdump";
 		reg = <0 0x43ff0000 0 0x10000>;
-		no-map;
 	};
 
 	/* Modem (ccci) and connectivity subsystem firmware memory */
 	reserve-memory-ccci_md1 {
+		compatible = "mediatek,reserve-memory-ccci_md1";
 		no-map;
 		size = <0 0x3010000>;
 		alignment = <0 0x2000000>;
+		/* 原机写 0xc0000000（3 GB 范围）；V168 是 2 GB DRAM，
+		 * 0x80000000 覆盖 0x40000000..0xc0000000，够用且不越界。
+		 */
 		alloc-ranges = <0 0x40000000 0 0x80000000>;
 	};
 
 	consys-reserve-memory {
+		compatible = "mediatek,consys-reserve-memory";
 		no-map;
 		size = <0 0x100000>;
 		alignment = <0 0x200000>;
 	};
 
 	reserve-memory-ccci_md3 {
+		compatible = "mediatek,reserve-memory-ccci_md3";
 		no-map;
 		size = <0 0xb00000>;
 		alignment = <0 0x2000000>;
 		alloc-ranges = <0 0x40000000 0 0x80000000>;
 	};
+};
+
+/*
+ * ATF 保留内存（mt6735.dtsi 里的 atf_mem@0x43000000，192 KiB）：
+ * 原机 DTB 的节点名是 atf-reserved-memory@43000000，并带 3 个 MTK compatible。
+ * 主线没有匹配它的驱动，补 compatible 只用于和原机 DTB 对齐/以后移植。
+ */
+&atf_mem {
+	compatible = "mediatek,mt6735-atf-reserved-memory",
+		     "mediatek,mt6735m-atf-reserved-memory",
+		     "mediatek,mt6753-atf-reserved-memory";
 };
 
 &uart0 {
@@ -187,7 +218,7 @@
 
 /*
  * V168: WMT/WiFi(gen2 AHB)/BT(GPS via BTIF)/CONSYS 节点 + PMIC LDO 占位。
- * 放在文件末尾：v168-wmt.dtsi 用 &{/reserved-memory/consys-reserve-memory} 给上面的
- * 预留内存节点补 compatible（原厂 consys 驱动靠它取 gConEmiPhyBase）。
+ * 放文件末尾只是为了让阅读顺序保持「先设备树、后扩展」；预留内存节点（含
+ * consys 的 compatible）已经在上面 &reserved_memory 里写全了。
  */
 #include "v168-wmt.dtsi"
