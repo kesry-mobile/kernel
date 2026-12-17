@@ -39,11 +39,8 @@
 	#size-cells = <2>;
 
 	psci {
-		compatible = "arm,psci";
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
 		method = "smc";
-		cpu_suspend = <0x84000001>;
-		cpu_off = <0x84000002>;
-		cpu_on = <0x84000003>;
 	};
 
 	cpus {
@@ -84,10 +81,97 @@
 		#size-cells = <2>;
 		ranges;
 
+		/*
+		 * MT6735 启动链（preloader + LK）固定下来的内存布局，属于 SoC
+		 * 级信息，统一放这里，board dts 不再重复写地址。
+		 *
+		 * 依据：
+		 *  - 原机静态 DTB：v168-ci/artifacts/boot/dtb/dtb0.dts 的
+		 *    reserved-memory 块（7 个节点）；
+		 *  - 实机运行中的 /proc/device-tree（android/device-tree.tar.gz）：
+		 *    比静态 DTB 多两个 dummy_read 节点（LK 的 mt_dummy_read 运行时
+		 *    注入），以及 memory 节点上的 mblock_info/orig_dram_info 等
+		 *    运行时属性（那些属性由 LK 写入，不需要写进 DTS）。
+		 *
+		 * 属性约定：
+		 *  - atf / ccci / consys 设 no-map（OS 不得映射）；
+		 *  - ram_console / pstore / minirdump 原机**不设** no-map（允许
+		 *    内核建立可缓存映射，vendor 驱动要直接读写）；
+		 *  - ccci/consys 用 vendor 的 size/alignment/alloc-ranges 绑定
+		 *    （driver 靠它分配），暂时没有主线 binding 可替换；等上游
+		 *    收编时再改成 reg/shared-dma-pool。
+		 */
+
 		/* 192 KiB of secure SRAM used by ARM Trusted Firmware (BL31) */
-		atf_mem: memory@43000000 {
+		atf_mem: atf-reserved-memory@43000000 {
+			compatible = "mediatek,mt6735-atf-reserved-memory",
+				     "mediatek,mt6735m-atf-reserved-memory",
+				     "mediatek,mt6753-atf-reserved-memory";
 			reg = <0 0x43000000 0 0x30000>;
 			no-map;
+		};
+
+		ram_console_mem: ram_console@43f00000 {
+			compatible = "mediatek,ram_console";
+			reg = <0 0x43f00000 0 0x10000>;
+		};
+
+		pstore_mem: pstore@43f10000 {
+			compatible = "mediatek,pstore";
+			reg = <0 0x43f10000 0 0xe0000>;
+		};
+
+		minirdump_mem: minirdump@43ff0000 {
+			compatible = "mediatek,minirdump";
+			reg = <0 0x43ff0000 0 0x10000>;
+		};
+
+		/* Modem (CCCI) firmware memory, 48.06 MiB @ 32 MiB alignment */
+		ccci_md1_mem: reserve-memory-ccci_md1 {
+			compatible = "mediatek,reserve-memory-ccci_md1";
+			no-map;
+			size = <0 0x3010000>;
+			alignment = <0 0x2000000>;
+			/* 原机写 0xc0000000（3 GiB 范围）；MT6735 设备通常 2 GiB
+			 * DRAM，0x80000000 覆盖 0x40000000..0xc0000000，够用且不越界。
+			 */
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+		consys_mem: consys-reserve-memory {
+			compatible = "mediatek,consys-reserve-memory";
+			no-map;
+			size = <0 0x100000>;
+			alignment = <0 0x200000>;
+		};
+
+		/* Modem (CCCI) MD3 firmware memory, 11 MiB @ 32 MiB alignment */
+		ccci_md3_mem: reserve-memory-ccci_md3 {
+			compatible = "mediatek,reserve-memory-ccci_md3";
+			no-map;
+			size = <0 0xb00000>;
+			alignment = <0 0x2000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+		/*
+		 * DRAM dummy read 保留区：不在原机静态 DTB 里，是 LK 的
+		 * mt_dummy_read 运行时往 DT 里加的。每块 4 KiB、4 KiB 对齐，
+		 * 原机不设 no-map；主线没有对应驱动，保留只是防止内核复用
+		 * 这些被 dummy-read 访问过的页。
+		 */
+		dram_r0_dummy_read: reserve-memory-dram_r0_dummy_read {
+			compatible = "reserve-memory-dram_r0_dummy_read";
+			size = <0 0x1000>;
+			alignment = <0 0x1000>;
+			alloc-ranges = <0 0x40000000 0 0x40000000>;
+		};
+
+		dram_r1_dummy_read: reserve-memory-dram_r1_dummy_read {
+			compatible = "reserve-memory-dram_r1_dummy_read";
+			size = <0 0x1000>;
+			alignment = <0 0x1000>;
+			alloc-ranges = <0 0x80000000 0 0x3f330000>;
 		};
 	};
 

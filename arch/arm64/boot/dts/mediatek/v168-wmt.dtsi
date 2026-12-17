@@ -7,8 +7,9 @@
  *
  *     #include "v168-wmt.dtsi"
  *
- * 放在 v168.dts 末尾 include；预留内存节点（含 consys 的 compatible）已
- * 直接写在 v168.dts 的 &reserved_memory 里，本文件不再用 &{/path} 覆盖。
+ * 放在 v168.dts 末尾 include；consys 的保留内存节点已收进 SoC 级
+ * mt6735.dtsi 的 reserved-memory（compatible 也写在那里），本文件不再用
+ * &{/path} 覆盖。
  *
  * 依据：
  *  - 原机 DTB：v168-ci/artifacts/boot/dtb/dtb0.dts
@@ -107,9 +108,9 @@
 };
 
 /*
- * consys 预留内存的 compatible 现在直接写在 v168.dts 的 &reserved_memory 里
- * （ram_console/pstore/minirdump/ccci 等节点也一并补齐了 compatible 与
- * no-map 属性，对齐原机 DTB），这里不再重复设置，避免 dtc duplicate property。
+ * consys 预留内存的 compatible 现在写在 SoC 级 mt6735.dtsi 的 reserved-memory
+ * 里（ram_console/pstore/minirdump/ccci/dummy_read 等节点也在那里），本文件
+ * 不再重复设置，避免 dtc duplicate property。
  */
 
 
