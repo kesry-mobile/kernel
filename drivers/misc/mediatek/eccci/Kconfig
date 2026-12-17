@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# MediaTek ECCCI modem driver (MT6735/MT6737T), ported from the vendor 3.18
+# tree. See v168-ci/docs/6-modem-port.md.
+
+config MTK_ECCCI_DRIVER
+	bool "MediaTek ECCCI modem driver (MT6735/MT6737T)"
+	depends on MTK_CCCI_DEVICES
+	default y
+	help
+	  Evolved CCCI: powers MD1 on, speaks the CCCI protocol over CLDMA/CCIF
+	  and exposes /dev/ccci_monitor, /dev/ttyC0 and the ccmni netdev.
+
+config MTK_ECCCI_CLDMA
+	bool "ECCCI CLDMA HIF"
+	depends on MTK_ECCCI_DRIVER
+	default y
+	help
+	  Use the CLDMA hardware for the AP<->MD1 data path (MT6735 MD1).
+
+config MTK_ECCCI_CCIF
+	bool "ECCCI CCIF HIF"
+	depends on MTK_ECCCI_DRIVER
+	default n
+	help
+	  Use CCIF (the shared SRAM doorbell) for the modem data path. Not used
+	  on MT6735/MT6737T with CLDMA.
+
+config MTK_ECCCI_C2K
+	bool "ECCCI C2K (MD3) support"
+	depends on MTK_ECCCI_DRIVER
+	default n
+	help
+	  CDMA (C2K) second modem support. V168 has no C2K modem; keep off.
+
+config MTK_ECCCI_UT
+	bool "ECCCI unit-test loopback mode"
+	depends on MTK_ECCCI_DRIVER
+	default n
+	help
+	  Software loopback instead of CLDMA, for testing.

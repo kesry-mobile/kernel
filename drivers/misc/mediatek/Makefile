@@ -7,3 +7,5 @@ export MTK_PLATFORM
 obj-$(CONFIG_MTK_COMBO) += compat/
 obj-$(CONFIG_MTK_BTIF) += btif/
 obj-$(CONFIG_MTK_COMBO) += connectivity/
+obj-$(CONFIG_MTK_CCCI_DEVICES) += ccci_util/
+obj-$(CONFIG_MTK_ECCCI_DRIVER) += eccci/

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# MediaTek CCCI utility library (MT6735/MT6737T), ported from the vendor 3.18
+# tree. Parses the modem memory map (LK atag,mdinfo / reserved-memory) and
+# exposes /sys/kernel/ccci/*; ECCCI builds on it.
+
+menuconfig MTK_CCCI_DEVICES
+	bool "MediaTek CCCI modem support (V168)"
+	default y
+	help
+	  Base CCCI support: modem memory map parsing, MD image loader, sysfs.
+
+config MTK_MD1_SUPPORT
+	int "modem 1 boot-up capability"
+	range 0 21
+	default 5
+	depends on MTK_CCCI_DEVICES
+	help
+	  Modem 1 mode: 0=invalid, 1=2g, 2=3g, 3=wg, 4=tg, 5=lwg, 6=ltg,
+	  7=sglte, 8=ultg, ... 5 (lwg) is what the vendor MT6737M config uses
+	  (arch/arm64/configs/fih6737m_65_n1_defconfig).
+
+config MD1_SIZE
+	hex "modem 1 reserved memory size"
+	default 0x5000000
+	depends on MTK_CCCI_DEVICES
+
+config MD1_SMEM_SIZE
+	hex "modem 1 shared memory size"
+	default 0x200000
+	depends on MTK_CCCI_DEVICES
+
+config MTK_MD3_SUPPORT
+	int "modem 3 (C2K) boot-up capability"
+	range 0 2
+	default 0
+	depends on MTK_CCCI_DEVICES
+
+config MTK_C2K_LTE_MODE
+	int "C2K working mode"
+	range 0 2
+	default 0
+	depends on MTK_CCCI_DEVICES

@@ -609,5 +609,37 @@
 			reg = <0 0x17000000 0 0x1000>;
 			#clock-cells = <1>;
 		};
+
+		/*
+		 * Modem (MD1) control block: CLDMA + CCIF register windows, three
+		 * interrupts (CCIF AP->MD, CCIF MD->AP, CLDMA) and the vendor
+		 * properties the ECCCI driver reads. Addresses/interrupts from the
+		 * stock DTB (mdcldma@1000A000); interrupts use the GIC macros.
+		 * 时钟（vendor 的 "scp-sys-md1-main"）主线没有提供者，driver 侧按
+		 * 「拿不到就跳过」处理（cldma_platform.c 已改），所以这里不写 clocks。
+		 */
+		mdcldma: mdcldma@1000a000 {
+			compatible = "mediatek,mdcldma";
+			reg = <0 0x1000a000 0 0x1000>,
+			      <0 0x1000b000 0 0x1000>,
+			      <0 0x1021a000 0 0x1000>,
+			      <0 0x1021b000 0 0x1000>,
+			      <0 0x1020a000 0 0x1000>,
+			      <0 0x1020b000 0 0x1000>;
+			interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 140 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 221 IRQ_TYPE_EDGE_FALLING>;
+			mediatek,md_id = <0>;
+			mediatek,cldma_capability = <6>;
+			mediatek,md_smem_size = <0x10000>;
+			status = "okay";
+		};
+
+		/* ccci_off: 关机/重启时给 modem 下电（原机 DTB 里的节点） */
+		ccci_off: ccci_off {
+			compatible = "mediatek,ccci_off";
+			status = "okay";
+		};
+
 	};
 };
