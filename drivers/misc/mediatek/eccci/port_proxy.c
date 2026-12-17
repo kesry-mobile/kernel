@@ -1089,7 +1089,7 @@ long port_proxy_user_ioctl(struct port_proxy *proxy_p, int ch, unsigned int cmd,
 	unsigned int sim_mode, sim_switch_type, enable_sim_type, sim_id, bat_info;
 	unsigned int traffic_control = 0;
 	unsigned int sim_slot_cfg[4];
-	struct siginfo sig_info;
+	struct kernel_siginfo sig_info = { };
 	unsigned int sig_pid;
 	unsigned int md_boot_data[16] = { 0 };
 	int md_type = 0;
