@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/sched/clock.h>
 #include <linux/device.h>
 #include <linux/wait.h>
 #include <linux/module.h>
