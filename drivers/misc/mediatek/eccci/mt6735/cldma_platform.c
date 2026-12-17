@@ -642,13 +642,13 @@ void ccci_modem_restore_reg(struct ccci_modem *md)
 	}
 }
 
-int ccci_modem_syssuspend(void)
+int ccci_modem_syssuspend(void *data)
 {
 	CCCI_DEBUG_LOG(0, TAG, "ccci_modem_syssuspend\n");
 	return 0;
 }
 
-void ccci_modem_sysresume(void)
+void ccci_modem_sysresume(void *data)
 {
 	struct ccci_modem *md;
 

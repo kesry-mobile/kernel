@@ -3571,6 +3571,11 @@ static struct syscore_ops md_cldma_sysops = {
 	.suspend = ccci_modem_syssuspend,
 	.resume = ccci_modem_sysresume,
 };
+
+/* 6.18+ 的 syscore 注册改为 register_syscore(struct syscore *)，ops 挂在里面 */
+static struct syscore md_cldma_syscore = {
+	.ops = &md_cldma_sysops,
+};
 #endif
 
 /* we put initializations which takes too much time here */
@@ -3724,7 +3729,7 @@ static int ccci_modem_probe(struct platform_device *plat_dev)
 	ccci_md_register(md);
 #ifdef ENABLE_CLDMA_AP_SIDE
 /* register SYS CORE suspend resume call back */
-	register_syscore_ops(&md_cldma_sysops);
+	register_syscore(&md_cldma_syscore);
 #endif
 	/* add sysfs entries */
 	md_cd_sysfs_init(md);

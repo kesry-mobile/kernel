@@ -101,8 +101,8 @@ void cldma_dump_register(struct ccci_modem *md);
 void md_cldma_hw_reset(struct ccci_modem *md);
 
 /* ADD_SYS_CORE */
-int ccci_modem_syssuspend(void);
-void ccci_modem_sysresume(void);
+int ccci_modem_syssuspend(void *data);
+void ccci_modem_sysresume(void *data);
 void md_cd_check_md_DCM(struct ccci_modem *md);
 
 extern unsigned long infra_ao_base;
