@@ -17,6 +17,7 @@
  * V0.1: Xiao Wang <xiao.wang@mediatek.com>
  */
 
+#include <linux/sched/clock.h>
 #include <linux/list.h>
 #include <linux/device.h>
 #include <linux/module.h>
