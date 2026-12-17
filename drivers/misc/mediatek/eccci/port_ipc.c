@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/timekeeping.h>
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>

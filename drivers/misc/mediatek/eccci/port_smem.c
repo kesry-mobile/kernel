@@ -11,6 +11,7 @@
 * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
 */
 
+#include <linux/mm.h>
 #include "port_smem.h"
 #include "port_proxy.h"
 #define TAG "smem"

@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/timekeeping.h>
 #include <linux/kernel.h>
 #include <linux/rtc.h>
 #include <linux/timer.h>

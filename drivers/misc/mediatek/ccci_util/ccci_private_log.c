@@ -11,6 +11,8 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/rtc.h>
+#include <linux/timekeeping.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/spinlock.h>
