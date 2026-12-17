@@ -1,4 +1,4 @@
-# V168 bring-up 小配置（2026-12-17）
+# V168 bring-up 裁剪配置（2026-12-17）
 #
 # 由 v168_defconfig 裁剪而来，只为一件事：把 arm64 Image 压到原机 LK 的
 # K64 解压窗口内（kernel_addr=0x40080000、LK=0x41E00000，源码解压上限 28 MiB）。
