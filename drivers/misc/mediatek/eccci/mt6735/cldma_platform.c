@@ -510,7 +510,7 @@ void cldma_dump_register(struct ccci_modem *md)
 
 void ccci_modem_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 void ccci_modem_shutdown(struct platform_device *dev)

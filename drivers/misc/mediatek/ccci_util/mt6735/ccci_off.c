@@ -433,7 +433,7 @@ static int ccci_off_probe(struct platform_device *pdev)
 
 static void ccci_off_remove(struct platform_device *pdev)
 {
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_OF
