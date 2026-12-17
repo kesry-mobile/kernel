@@ -66,6 +66,39 @@ typedef enum {
 	IPC_UFPM_MSG_ID_RANGE = 0x18,
 } CCCI_IPC_MSG_ID_RANGE;
 
+/* 模块 ID（原厂 ccci_ipc_task_ID.h 的定义，数值一致） */
+#define AP_UNIFY_ID_FLAG (1<<31)
+#define MD_UNIFY_ID_FLAG (0<<31)
+#define MD_MOD_L4C    0
+#define MD_MOD_L4C_1  1
+#define MD_MOD_L4C_2  2
+#define MD_MOD_L4C_3  3
+#define MD_MOD_AOMGR  4
+#define MD_MOD_EL1    5
+#define MD_MOD_MISCTA 6
+#define MD_MOD_CCCIIPC 7
+#define MD_MOD_IPCORE  8
+#define MD_MOD_MDT     9
+#define MD_MOD_UFPM    10
+#define AP_IPC_AGPS   0
+#define AP_IPC_DHCP   1
+#define AP_IPC_GPS    2
+#define AP_IPC_WMT    3
+#define AP_IPC_MISCTA 4
+#define AP_IPC_CCCIIPC 5
+#define AP_IPC_GF      6
+#define AP_IPC_PKTTRC  7
+#define AP_IPC_USB     8
+#define AP_MOD_AGPS   (AP_IPC_AGPS | AP_UNIFY_ID_FLAG)
+#define AP_MOD_DHCP   (AP_IPC_DHCP | AP_UNIFY_ID_FLAG)
+#define AP_MOD_GPS    (AP_IPC_GPS | AP_UNIFY_ID_FLAG)
+#define AP_MOD_WMT    (AP_IPC_WMT | AP_UNIFY_ID_FLAG)
+#define AP_MOD_MISCTA (AP_IPC_MISCTA | AP_UNIFY_ID_FLAG)
+#define AP_MOD_CCCIIPC (AP_IPC_CCCIIPC | AP_UNIFY_ID_FLAG)
+#define AP_MOD_GF      (AP_IPC_GF | AP_UNIFY_ID_FLAG)
+#define AP_MOD_PKTTRC  (AP_IPC_PKTTRC | AP_UNIFY_ID_FLAG)
+#define AP_MOD_USB     (AP_IPC_USB | AP_UNIFY_ID_FLAG)
+
 typedef int (*CONN_MD_MSG_RX_CB)(ipc_ilm_t *ilm);
 
 typedef struct {

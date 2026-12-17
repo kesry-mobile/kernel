@@ -810,7 +810,7 @@ TRY_LOAD_IMG:
 			goto out;
 		}
 	}
-	strncpy(img->file_name, img_name, sizeof(img->file_name));
+	strscpy(img->file_name, img_name, sizeof(img->file_name));
 	img->offset = 0;
 	img->tail_length = 0;
 	/*Check whether need skip header*/
