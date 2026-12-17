@@ -1250,7 +1250,7 @@ static void cldma_irq_work(struct work_struct *work)
 	cldma_irq_work_cb(md);
 }
 
-void __weak dump_emi_latency(void)
+void dump_emi_latency(void)
 {
 	pr_err("[ccci/dummy] %s is not supported!\n", __func__);
 }
