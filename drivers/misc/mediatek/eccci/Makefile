@@ -17,8 +17,11 @@ ccci-y := ccci_core.o ccci_bm.o ccci_support.o ccci_modem.o ccci_swtp.o ccci_fsm
 ccci-y += port_char.o port_net.o port_ipc.o port_cfg.o port_smem.o \
 	  port_rpc.o port_sysmsg.o port_poller.o port_ctlmsg.o port_proxy.o
 ccci-y += mdee_ctl.o mdee_dumper_v1.o mdee_dumper_v2.o
-ccci-y += ccci_platform.o
-ccci-y += cldma_platform.o
+
+# 平台相关对象在 mt6735/ 子目录（ccci_platform.o、cldma_platform.o，C2K 时再加
+# ccif_c2k_platform.o）；之前错写成顶层 ccci-y，kbuild 报
+# "No rule to make target 'eccci/ccci_platform.o'"。
+obj-$(CONFIG_MTK_ECCCI_DRIVER) += mt6735/
 
 ifeq ($(CONFIG_MTK_ECCCI_CCIF), y)
 ccci-y += ccci_ringbuf.o modem_ccif.o
