@@ -221,16 +221,13 @@ static ssize_t ccci_lk_load_md_show(char *buf)
 
 CCCI_ATTR(lk_md, 0444, &ccci_lk_load_md_show, NULL);
 
-/* Sys -- get ccci private feature info */
-/* If platform has special feature setting, platform code will implemet this function */
-int __attribute__((weak)) ccci_get_plat_ft_inf(char buf[], int size);
+/* Sys -- get ccci private feature info
+ * 原厂这里用 __weak 声明 ccci_get_plat_ft_inf() 让平台代码可选实现；主线没有
+ * 平台实现，而弱符号未定义会在 arm64 PIE 链接时生成 PLT（vmlinux.lds 断言），
+ * 所以直接固定返回默认值。
+ */
 static ssize_t ccci_ft_inf_show(char *buf)
 {
-	if (ccci_get_plat_ft_inf) {
-		CCCI_UTIL_INF_MSG("using platform setting\n");
-		return (ssize_t)ccci_get_plat_ft_inf(buf, 4095);
-	}
-	/* Enter here means using default setting */
 	return (ssize_t)snprintf(buf, 4095, "ft_inf_ver:1");
 }
 
