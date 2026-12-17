@@ -60,7 +60,7 @@ static struct gpio_item gpio_mapping_table[] = {
 static int get_md_gpio_val(unsigned int num)
 {
 #if defined(FEATURE_GET_MD_GPIO_VAL)
-	return __gpio_get_value(num);
+	return gpio_get_value(num);
 #else
 	return -1;
 #endif
