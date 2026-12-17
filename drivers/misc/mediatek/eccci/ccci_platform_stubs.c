@@ -46,14 +46,11 @@ void aed_md_exception_api(const int *log, int log_size, const int *phy, int phy_
 	       log, log_size, phy, phy_size, detail ? detail : "(null)", db_opt);
 }
 
-/* ---- EMI MPU：区域保护由 preloader/LK 配好，主线不再改 ---- */
-int emi_mpu_set_region_protection(unsigned int start_addr, unsigned int end_addr,
-				  int region, unsigned int access_permission)
-{
-	pr_debug("[ccci] emi_mpu_set_region_protection(0x%x..0x%x, %d, 0x%x) skipped\n",
-		 start_addr, end_addr, region, access_permission);
-	return 0;
-}
+/*
+ * EMI MPU：区域保护由 preloader/LK 配好，主线不再改。
+ * 实现放在 drivers/misc/mediatek/compat/wmt_compat_stubs.c（WMT 移植时已经
+ * 提供同名 no-op），这里不再重复定义，否则链接报 multiple definition。
+ */
 
 /* ---- PBM：没有 power budget manager 驱动，唤醒/休眠通知忽略 ---- */
 void kicker_pbm_by_md(enum md_id id, bool status)
