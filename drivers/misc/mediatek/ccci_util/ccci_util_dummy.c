@@ -1,14 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
+ * ccci_util_dummy.c - 原厂 CCCI 的“占位”实现。
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * 原厂把这批函数写成 __weak：没有 eccci 驱动（或没有 BSP 实现）时由它们兜底。
+ * 在主线 7.3.9 的 arm64 PIE 链接里，弱定义会让 ld 生成 PLT 项，触发
+ * vmlinux.lds.S 的 "Unexpected GOT/PLT entries detected" 断言，所以这里
+ * 去掉了 __weak，并且只保留**没有强定义**的那几个函数；
+ * 已经有强实现的（ccci_power_off、exec_ccci_kern_func_by_md_id、
+ * get_modem_is_enabled、register_ccci_sys_call_back、ccci_get_md_boot_count、
+ * ccci_get_ap_platform、is_clk_buf_from_pmic、clk_buf_*）不再在这里重复定义。
  */
 
 #include <linux/cdev.h>
@@ -22,23 +22,13 @@
 
 bool spm_is_md1_sleep(void)
 {
-	pr_err("[ccci/dummy] %s is not supported!\n", __func__);
+	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
 	return 0;
 }
 
 void spm_ap_mdsrc_req(u8 lock)
 {
-	pr_err("[ccci/dummy] %s is not supported!\n", __func__);
-}
-
-void ccci_power_off(void)
-{
-
-}
-int exec_ccci_kern_func_by_md_id(int md_id, unsigned int id, char *buf, unsigned int len)
-{
 	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return 0;
 }
 
 int switch_sim_mode(int id, char *buf, unsigned int len)
@@ -53,59 +43,21 @@ unsigned int get_sim_switch_type(void)
 	return 0;
 }
 
-unsigned int get_modem_is_enabled(int md_id)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return 0;
-}
-
-int register_ccci_sys_call_back(int md_id, unsigned int id, int (*func) (int, int))
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return 0;
-}
-
 unsigned int mt_irq_get_pending(unsigned int irq)
 {
 	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
 	return 0;
 }
 
-unsigned long ccci_get_md_boot_count(int md_id)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return 0;
-}
-char * ccci_get_ap_platform(void)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return "MTxxxxE1";
-}
-
-bool is_clk_buf_from_pmic(void)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return false;
-}
-
-void clk_buf_get_rf_drv_curr(void *rf_drv_curr)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-}
-
-void clk_buf_save_afc_val(unsigned int afcdac)
-{
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-}
 int rawbulk_push_upstream_buffer(int transfer_id, const void *buffer,
 		unsigned int length)
 {
 	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
 	return 0;
 }
+
 int mbim_start_xmit(struct sk_buff *skb, int ifid)
 {
 	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
 	return 0;
 }
-
