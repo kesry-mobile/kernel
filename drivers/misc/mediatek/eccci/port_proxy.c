@@ -1484,7 +1484,13 @@ long port_proxy_user_ioctl(struct port_proxy *proxy_p, int ch, unsigned int cmd,
 		sig_info.si_code = SI_KERNEL;
 		sig_info.si_pid = current->pid;
 		sig_info.si_uid = __kuid_val(current->cred->uid);
-		ret = kill_proc_info(SIGUSR2, &sig_info, pid);
+		{
+			struct pid *pidp = find_get_pid(pid);
+
+			ret = pidp ? kill_pid_info(SIGUSR2, &sig_info, pidp) : -ESRCH;
+			if (pidp)
+				put_pid(pidp);
+		}
 		CCCI_NORMAL_LOG(md_id, CHAR, "send signal %d to rild %d ret=%ld\n", sig, pid, ret);
 		break;
 	case CCCI_IOC_RESET_MD1_MD3_PCCIF:
