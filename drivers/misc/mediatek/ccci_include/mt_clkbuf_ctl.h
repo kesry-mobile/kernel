@@ -2,6 +2,9 @@
 #ifndef __MTK_CLKBUF_CTL_H__
 #define __MTK_CLKBUF_CTL_H__
 #include <linux/types.h>
+#include <linux/mutex.h>
+
+extern struct mutex clk_buf_ctrl_lock;
 typedef enum {
 	CLK_BUF_SW_DISABLE = 0,
 	CLK_BUF_SW_ENABLE  = 1,

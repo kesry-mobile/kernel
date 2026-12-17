@@ -16,6 +16,7 @@
 #include <mt-plat/upmu_common.h>
 #include <mach/emi_mpu.h>
 #include <mach/mt_pbm.h>
+#include <linux/mutex.h>
 
 /* ---- 启动模式：V168 只有 normal boot（没有 META/ADVMETA/factory 模式） ---- */
 static enum boot_mode_t ccci_boot_mode = NORMAL_BOOT;
@@ -124,3 +125,6 @@ void clk_buf_get_rf_drv_curr(void *rf_drv_curr)
 void clk_buf_save_afc_val(unsigned int afcdac)
 {
 }
+
+/* vendor 的 26MHz 时钟缓冲驱动里的锁；替身实现只用它做互斥，实际不操作时钟 */
+DEFINE_MUTEX(clk_buf_ctrl_lock);

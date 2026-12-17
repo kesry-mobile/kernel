@@ -23,6 +23,7 @@
 #include <mach/mt_clkmgr.h>
 #else
 #include <linux/clk.h>
+#include <linux/pinctrl/consumer.h>
 #endif /*CONFIG_MTK_CLKMGR */
 #include <mt-plat/upmu_common.h>
 #include <mach/mt_pbm.h>
