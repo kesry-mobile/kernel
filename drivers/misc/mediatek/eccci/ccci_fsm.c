@@ -402,7 +402,7 @@ int ccci_fsm_append_command(struct ccci_modem *md, CCCI_FSM_COMMAND cmd_id, unsi
 		CCCI_ERROR_LOG(md->index, FSM, "invalid command %d\n", cmd_id);
 		return -EINVAL;
 	}
-	cmd = kmalloc(sizeof(struct ccci_fsm_command), (in_irq() || irqs_disabled()) ? GFP_ATOMIC : GFP_KERNEL);
+	cmd = kmalloc(sizeof(struct ccci_fsm_command), (in_hardirq() || irqs_disabled()) ? GFP_ATOMIC : GFP_KERNEL);
 	if (!cmd) {
 		CCCI_ERROR_LOG(md->index, FSM, "fail to alloc command %d\n", cmd_id);
 		return -ENOMEM;
@@ -411,7 +411,7 @@ int ccci_fsm_append_command(struct ccci_modem *md, CCCI_FSM_COMMAND cmd_id, unsi
 	init_waitqueue_head(&cmd->complete_wq);
 	cmd->cmd_id = cmd_id;
 	cmd->complete = 0;
-	if (in_irq() || irqs_disabled())
+	if (in_hardirq() || irqs_disabled())
 		flag &= ~CCCI_CMD_FLAG_WAIT_FOR_COMPLETE;
 	cmd->flag = flag;
 

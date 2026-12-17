@@ -518,7 +518,7 @@ again:
 			ret = 0;
 		} else {
 #ifdef CCCI_SKB_TRACE
-			skb->tstamp.tv64 = sched_clock();
+			skb->tstamp = ns_to_ktime(sched_clock());
 #endif
 			ccci_skb_enqueue(&queue->skb_list, skb);
 			wake_up_all(&queue->rx_wq);
@@ -677,7 +677,7 @@ static int cldma_net_rx_push_thread(void *arg)
 #ifdef CCCI_SKB_TRACE
 		md->netif_rx_profile[6] = sched_clock();
 		if (count > 0)
-			skb->tstamp.tv64 = sched_clock();
+			skb->tstamp = ns_to_ktime(sched_clock());
 #endif
 		ccci_md_recv_skb(md, skb);
 		count++;
