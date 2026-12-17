@@ -56,8 +56,9 @@
  */
 &reserved_memory {
 	/*
-	 * 以下节点与属性逐一对应原机 DTB（artifacts/boot/dtb/dtb0.dts 的
-	 * reserved-memory 块，7 个节点）。原厂内核靠 compatible 匹配驱动：
+	 * 以下节点与属性逐一对应原机保留内存：静态 DTB（artifacts/boot/dtb/dtb0.dts）
+	 * 7 个节点 + LK 运行时往 /proc/device-tree 里加的 2 个 dummy_read 节点
+	 * （见 android/device-tree.tar.gz），合计 9 个。原厂内核靠 compatible 匹配驱动：
 	 *   - mediatek,ram_console / mediatek,pstore / mediatek,minirdump：
 	 *     ram_console、pstore、minirdump（崩溃日志/小内存转储）驱动；
 	 *   - mediatek,reserve-memory-ccci_md1 / md3：CCCI（modem）保留内存；
@@ -109,6 +110,30 @@
 		size = <0 0xb00000>;
 		alignment = <0 0x2000000>;
 		alloc-ranges = <0 0x40000000 0 0x80000000>;
+	};
+
+	/*
+	 * DRAM dummy read 保留区：这两个节点**不在**原机静态 DTB 里，而是 LK
+	 * 运行时的 dummy-read 模块（platform/mt6735/mt_dummy_read.c）往
+	 * /proc/device-tree 里加进去的（见 android/device-tree.tar.gz 解包）。
+	 * 每块 4 KiB、4 KiB 对齐：
+	 *   r0: alloc-ranges <0x40000000, 0x40000000>（DRAM rank0，1 GiB 范围）
+	 *   r1: alloc-ranges <0x80000000, 0x3f330000>（rank1 剩余部分）
+	 * 原机不加 no-map，这里跟随；主线没有对应驱动，保留只是防止内核复用
+	 * 这些被 dummy-read 摸过的页。
+	 */
+	reserve-memory-dram_r0_dummy_read {
+		compatible = "reserve-memory-dram_r0_dummy_read";
+		size = <0 0x1000>;
+		alignment = <0 0x1000>;
+		alloc-ranges = <0 0x40000000 0 0x40000000>;
+	};
+
+	reserve-memory-dram_r1_dummy_read {
+		compatible = "reserve-memory-dram_r1_dummy_read";
+		size = <0 0x1000>;
+		alignment = <0 0x1000>;
+		alloc-ranges = <0 0x80000000 0 0x3f330000>;
 	};
 };
 
