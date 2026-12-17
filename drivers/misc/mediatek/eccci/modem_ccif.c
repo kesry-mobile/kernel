@@ -1106,7 +1106,7 @@ static int md_ccif_probe(struct platform_device *dev)
 	md_ctrl = (struct md_ccif_ctrl *)md->private_data;
 	md_ctrl->hw_info = md_hw;
 	snprintf(md_ctrl->wakelock_name, sizeof(md_ctrl->wakelock_name), "md%d_ccif_trm", md_id + 1);
-	wake_lock_init(&md_ctrl->trm_wake_lock, WAKE_LOCK_SUSPEND, md_ctrl->wakelock_name);
+	md_ctrl->trm_wake_lock = wakeup_source_register(NULL, md_ctrl->wakelock_name);
 	tasklet_init(&md_ctrl->ccif_irq_task, md_ccif_irq_tasklet, (unsigned long)md);
 	INIT_WORK(&md_ctrl->ccif_sram_work, md_ccif_sram_rx_work);
 	md_ctrl->channel_id = 0;

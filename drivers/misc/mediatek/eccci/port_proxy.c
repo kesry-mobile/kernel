@@ -46,7 +46,7 @@ static inline void port_struct_init(struct ccci_port *port, struct port_proxy *p
 	port->modem = port_p->md_obj;
 	port->md_id = port_p->md_id;
 
-	wake_lock_init(&port->rx_wakelock, WAKE_LOCK_SUSPEND, port->name);
+	port->rx_wakelock = wakeup_source_register(NULL, port->name);
 }
 
 static void port_dump_string(struct ccci_port *port, int dir, void *msg_buf, int len)
@@ -207,7 +207,7 @@ int port_recv_skb(struct ccci_port *port, struct sk_buff *skb)
 			__skb_queue_tail(&port->rx_skb_list, skb);
 		port->rx_pkg_cnt++;
 		spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
-		wake_lock_timeout(&port->rx_wakelock, HZ);
+		__pm_wakeup_event(port->rx_wakelock, 1000);
 		wake_up_all(&port->rx_wq);
 
 		return 0;
@@ -773,7 +773,7 @@ struct port_proxy *port_proxy_alloc(int md_id, int md_capability, int napi_queue
 	proxy_p->napi_queue_mask = napi_queue_mask;
 	proxy_p->sim_type = 0xEEEEEEEE;	/* sim_type(MCC/MNC) sent by MD wouldn't be 0xEEEEEEEE */
 	snprintf(proxy_p->wakelock_name, sizeof(proxy_p->wakelock_name), "md%d_wakelock", md_id + 1);
-	wake_lock_init(&proxy_p->wakelock, WAKE_LOCK_SUSPEND, proxy_p->wakelock_name);
+	proxy_p->wakelock = wakeup_source_register(NULL, proxy_p->wakelock_name);
 
 	/* config port smem layout*/
 	smem_layout = ccci_md_get_smem(md);

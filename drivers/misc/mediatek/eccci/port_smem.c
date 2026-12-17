@@ -131,8 +131,8 @@ int port_smem_cfg(int md_id, struct ccci_smem_layout *smem_layout)
 		}
 
 		for (i = 0; i < ARRAY_SIZE(md1_tx_notify_tasks); i++) {
-			hrtimer_init(&(md1_tx_notify_tasks[i].notify_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-			md1_tx_notify_tasks[i].notify_timer.function = smem_tx_timer_func;
+			hrtimer_setup(&(md1_tx_notify_tasks[i].notify_timer),
+				      smem_tx_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 		}
 		break;
 	case MD_SYS3:
@@ -243,7 +243,7 @@ int port_smem_mmap(struct ccci_port *port, struct vm_area_struct *vma)
 	pfn = smem_port->addr_phy;
 	pfn >>= PAGE_SHIFT;
 	/* ensure that memory does not get swapped to disk */
-	vma->vm_flags |= VM_IO;
+	vm_flags_set(vma, VM_IO);
 	/* ensure non-cacheable */
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 	ret = remap_pfn_range(vma, vma->vm_start, pfn, len, vma->vm_page_prot);

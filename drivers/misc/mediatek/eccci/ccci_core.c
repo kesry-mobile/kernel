@@ -122,10 +122,19 @@ static struct attribute *ccci_md_default_attrs[] = {
 	NULL
 };
 
+static const struct attribute_group ccci_md_default_group = {
+	.attrs = ccci_md_default_attrs,
+};
+
+static const struct attribute_group *ccci_md_default_groups[] = {
+	&ccci_md_default_group,
+	NULL
+};
+
 static struct kobj_type ccci_md_ktype = {
 	.release = ccci_md_obj_release,
 	.sysfs_ops = &ccci_md_sysfs_ops,
-	.default_attrs = ccci_md_default_attrs
+	.default_groups = ccci_md_default_groups
 };
 void ccci_sysfs_add_md(int md_id, void *kobj)
 {
@@ -289,7 +298,7 @@ int ccci_scp_ipi_send(int md_id, int op_id, void *data)
 static int __init ccci_init(void)
 {
 	CCCI_INIT_LOG(-1, CORE, "ccci core init\n");
-	dev_class = class_create(THIS_MODULE, "ccci_node");
+	dev_class = class_create("ccci_node");
 	/* init common sub-system */
 	/* ccci_subsys_sysfs_init(); */
 	ccci_subsys_bm_init();

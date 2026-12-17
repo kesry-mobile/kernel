@@ -31,7 +31,6 @@
 #ifdef CONFIG_OF
 #include <linux/of_fdt.h>
 #endif
-#include <asm/setup.h>
 #include <linux/atomic.h>
 
 #include "ccci_util_lib_main.h"

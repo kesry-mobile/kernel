@@ -222,14 +222,14 @@ int md_ccif_io_remap_md_side_register(struct ccci_modem *md)
 	switch (md->index) {
 	case MD_SYS2:
 		md_ctrl->md_boot_slave_Vector =
-		    ioremap_nocache(md_ctrl->hw_info->md_boot_slave_Vector,
+		    ioremap(md_ctrl->hw_info->md_boot_slave_Vector,
 				    0x4);
 		md_ctrl->md_boot_slave_Key =
-		    ioremap_nocache(md_ctrl->hw_info->md_boot_slave_Key, 0x4);
+		    ioremap(md_ctrl->hw_info->md_boot_slave_Key, 0x4);
 		md_ctrl->md_boot_slave_En =
-		    ioremap_nocache(md_ctrl->hw_info->md_boot_slave_En, 0x4);
+		    ioremap(md_ctrl->hw_info->md_boot_slave_En, 0x4);
 		md_ctrl->md_rgu_base =
-		    ioremap_nocache(md_ctrl->hw_info->md_rgu_base, 0x40);
+		    ioremap(md_ctrl->hw_info->md_rgu_base, 0x40);
 		break;
 	case MD_SYS3:
 		break;

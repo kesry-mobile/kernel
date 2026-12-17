@@ -40,7 +40,7 @@ struct workqueue_struct *pool_reload_work_queue;
 
 #ifdef CCCI_BM_TRACE
 struct timer_list ccci_bm_stat_timer;
-void ccci_bm_stat_timer_func(unsigned long data)
+void ccci_bm_stat_timer_func(struct timer_list *t)
 {
 	trace_ccci_bm(req_pool.count, skb_pool_4K.skb_list.qlen, skb_pool_16.skb_list.qlen);
 	mod_timer(&ccci_bm_stat_timer, jiffies + HZ / 2);
@@ -580,8 +580,7 @@ int ccci_subsys_bm_init(void)
 	INIT_WORK(&skb_pool_16.reload_work, __16_reload_work);
 
 #ifdef CCCI_BM_TRACE
-	init_timer(&ccci_bm_stat_timer);
-	ccci_bm_stat_timer.function = ccci_bm_stat_timer_func;
+	timer_setup(&ccci_bm_stat_timer, ccci_bm_stat_timer_func, 0);
 	mod_timer(&ccci_bm_stat_timer, jiffies + 10 * HZ);
 #endif
 	return 0;

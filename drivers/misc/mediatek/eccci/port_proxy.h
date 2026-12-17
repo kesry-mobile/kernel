@@ -82,7 +82,7 @@ struct ccci_port {
 	wait_queue_head_t rx_wq;	/* for uplayer user */
 	int rx_length;
 	int rx_length_th;
-	struct wake_lock rx_wakelock;
+	struct wakeup_source *rx_wakelock;
 	unsigned int tx_busy_count;
 	unsigned int rx_busy_count;
 	int interception;
@@ -108,7 +108,7 @@ struct port_proxy {
 	unsigned int traffic_dump_flag;
 	/*do NOT use this manner, otherwise spinlock inside private_data will trigger alignment exception */
 	char wakelock_name[32];
-	struct wake_lock wakelock;
+	struct wakeup_source *wakelock;
 	/* refer to ccci_modem obj
 	* port sub class no need to reference, if really want, then add delegant API in port_proxy
 	*/
@@ -215,7 +215,7 @@ static inline int port_proxy_get_mdlog_dump_done(struct port_proxy *proxy_p)
 }
 static inline void port_proxy_start_wake_lock(struct port_proxy *proxy_p, int sec)
 {
-	wake_lock_timeout(&proxy_p->wakelock, sec * HZ);
+	__pm_wakeup_event(proxy_p->wakelock, sec * 1000);
 }
 static inline struct ccci_port *port_proxy_get_port_by_minor(struct port_proxy *proxy_p, int minor)
 {

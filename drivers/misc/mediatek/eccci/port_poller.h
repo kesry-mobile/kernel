@@ -17,6 +17,7 @@
 #include "ccci_core.h"
 
 struct port_md_status_poller {
+	struct ccci_port *port;
 	unsigned long long latest_poll_start_time;
 	unsigned int md_status_poller_flag;
 	struct timer_list md_status_poller;

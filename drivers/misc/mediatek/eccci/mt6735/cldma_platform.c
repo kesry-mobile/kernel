@@ -164,19 +164,19 @@ int md_cd_io_remap_md_side_register(struct ccci_modem *md)
 	md_ctrl->cldma_ap_ao_base = (void __iomem *)(md_ctrl->hw_info->cldma_ap_ao_base);
 	md_ctrl->cldma_md_pdn_base = (void __iomem *)(md_ctrl->hw_info->cldma_md_pdn_base);
 	md_ctrl->cldma_md_ao_base = (void __iomem *)(md_ctrl->hw_info->cldma_md_ao_base);
-	md_ctrl->md_boot_slave_Vector = ioremap_nocache(md_ctrl->hw_info->md_boot_slave_Vector, 0x4);
-	md_ctrl->md_boot_slave_Key = ioremap_nocache(md_ctrl->hw_info->md_boot_slave_Key, 0x4);
-	md_ctrl->md_boot_slave_En = ioremap_nocache(md_ctrl->hw_info->md_boot_slave_En, 0x4);
-	md_ctrl->md_rgu_base = ioremap_nocache(md_ctrl->hw_info->md_rgu_base, 0x40);
-	md_ctrl->md_global_con0 = ioremap_nocache(MD_GLOBAL_CON0, 0x4);
+	md_ctrl->md_boot_slave_Vector = ioremap(md_ctrl->hw_info->md_boot_slave_Vector, 0x4);
+	md_ctrl->md_boot_slave_Key = ioremap(md_ctrl->hw_info->md_boot_slave_Key, 0x4);
+	md_ctrl->md_boot_slave_En = ioremap(md_ctrl->hw_info->md_boot_slave_En, 0x4);
+	md_ctrl->md_rgu_base = ioremap(md_ctrl->hw_info->md_rgu_base, 0x40);
+	md_ctrl->md_global_con0 = ioremap(MD_GLOBAL_CON0, 0x4);
 
-	md_ctrl->md_bus_status = ioremap_nocache(MD_BUS_STATUS_BASE, MD_BUS_STATUS_LENGTH);
-	md_ctrl->md_pc_monitor = ioremap_nocache(MD_PC_MONITOR_BASE, MD_PC_MONITOR_LENGTH);
-	md_ctrl->md_topsm_status = ioremap_nocache(MD_TOPSM_STATUS_BASE, MD_TOPSM_STATUS_LENGTH);
-	md_ctrl->md_ost_status = ioremap_nocache(MD_OST_STATUS_BASE, MD_OST_STATUS_LENGTH);
-	md_ctrl->md_pll = ioremap_nocache(MD_PLL_BASE, MD_PLL_LENGTH);
+	md_ctrl->md_bus_status = ioremap(MD_BUS_STATUS_BASE, MD_BUS_STATUS_LENGTH);
+	md_ctrl->md_pc_monitor = ioremap(MD_PC_MONITOR_BASE, MD_PC_MONITOR_LENGTH);
+	md_ctrl->md_topsm_status = ioremap(MD_TOPSM_STATUS_BASE, MD_TOPSM_STATUS_LENGTH);
+	md_ctrl->md_ost_status = ioremap(MD_OST_STATUS_BASE, MD_OST_STATUS_LENGTH);
+	md_ctrl->md_pll = ioremap(MD_PLL_BASE, MD_PLL_LENGTH);
 #ifdef MD_PEER_WAKEUP
-	md_ctrl->md_peer_wakeup = ioremap_nocache(MD_PEER_WAKEUP, 0x4);
+	md_ctrl->md_peer_wakeup = ioremap(MD_PEER_WAKEUP, 0x4);
 #endif
 	return 0;
 }
@@ -508,7 +508,7 @@ void cldma_dump_register(struct ccci_modem *md)
 
 }
 
-int ccci_modem_remove(struct platform_device *dev)
+void ccci_modem_remove(struct platform_device *dev)
 {
 	return 0;
 }

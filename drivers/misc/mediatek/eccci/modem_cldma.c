@@ -277,10 +277,9 @@ static void cldma_dump_all_gpd(struct ccci_modem *md)
 }
 
 #if TRAFFIC_MONITOR_INTERVAL
-void md_cd_traffic_monitor_func(unsigned long data)
+static void md_cd_traffic_monitor(struct ccci_modem *md)
 {
 	int i;
-	struct ccci_modem *md = (struct ccci_modem *)data;
 	struct md_cd_ctrl *md_ctrl = (struct md_cd_ctrl *)md->private_data;
 	unsigned long q_rx_rem_nsec[CLDMA_RXQ_NUM];
 	unsigned long isr_rem_nsec;
@@ -350,6 +349,13 @@ void md_cd_traffic_monitor_func(unsigned long data)
 	ccci_channel_dump_packet_counter(md);
 	ccci_dump_skb_pool_usage(md->index);
 }
+
+void md_cd_traffic_monitor_func(struct timer_list *t)
+{
+	struct md_cd_ctrl *md_ctrl = timer_container_of(md_ctrl, t, traffic_monitor);
+
+	md_cd_traffic_monitor(md_ctrl->modem);
+}
 #endif
 
 static void cldma_dump_packet_history(struct ccci_modem *md)
@@ -402,9 +408,9 @@ static int cldma_queue_broadcast_state(struct ccci_modem *md, MD_STATE state, DI
 }
 
 #ifdef ENABLE_CLDMA_TIMER
-static void cldma_timeout_timer_func(unsigned long data)
+static void cldma_timeout_timer_func(struct timer_list *t)
 {
-	struct md_cd_queue *queue = (struct md_cd_queue *)data;
+	struct md_cd_queue *queue = timer_container_of(queue, t, timeout_timer);
 	struct ccci_modem *md = queue->modem;
 	struct ccci_port *port;
 	unsigned long long port_full = 0, i;
@@ -413,7 +419,7 @@ static void cldma_timeout_timer_func(unsigned long data)
 		return;
 
 	ccci_md_dump_port_status(md);
-	md_cd_traffic_monitor_func((unsigned long)md);
+	md_cd_traffic_monitor(md);
 	md->ops->dump_info(md, DUMP_FLAG_CLDMA, NULL, queue->index);
 
 	CCCI_ERROR_LOG(md->index, TAG, "CLDMA no response, force assert md by CCIF_INTERRUPT\n");
@@ -1064,9 +1070,7 @@ static void cldma_tx_queue_init(struct md_cd_queue *queue)
 	INIT_DELAYED_WORK(&queue->cldma_tx_work, cldma_tx_done);
 	CCCI_DEBUG_LOG(md->index, TAG, "txq%d work=%p\n", queue->index, &queue->cldma_tx_work);
 #ifdef ENABLE_CLDMA_TIMER
-	init_timer(&queue->timeout_timer);
-	queue->timeout_timer.function = cldma_timeout_timer_func;
-	queue->timeout_timer.data = (unsigned long)queue;
+	timer_setup(&queue->timeout_timer, cldma_timeout_timer_func, 0);
 	queue->timeout_start = 0;
 	queue->timeout_end = 0;
 #endif
@@ -1165,7 +1169,7 @@ static void cldma_irq_work_cb(struct ccci_modem *md)
 #ifdef ENABLE_CLDMA_TIMER
 				if (IS_NET_QUE(md, i)) {
 					md_ctrl->txq[i].timeout_end = local_clock();
-					ret = del_timer(&md_ctrl->txq[i].timeout_timer);
+					ret = timer_delete(&md_ctrl->txq[i].timeout_timer);
 					CCCI_DEBUG_LOG(md->index, TAG, "qno%d del_timer %d ptr=0x%p\n", i, ret,
 						     &md_ctrl->txq[i].timeout_timer);
 				}
@@ -1331,7 +1335,7 @@ static inline void cldma_stop(struct ccci_modem *md)
 	/* stop timer */
 #ifdef ENABLE_CLDMA_TIMER
 	for (qno = 0; qno < CLDMA_TXQ_NUM; qno++)
-		del_timer(&md_ctrl->txq[qno].timeout_timer);
+		timer_delete(&md_ctrl->txq[qno].timeout_timer);
 #endif
 	spin_unlock_irqrestore(&md_ctrl->cldma_timeout_lock, flags);
 	/* flush work */
@@ -1761,16 +1765,16 @@ static irqreturn_t md_cd_wdt_isr(int irq, void *data)
 #endif
 #endif
 #endif
-	wake_lock_timeout(&md_ctrl->trm_wake_lock, 10 * HZ);
+	__pm_wakeup_event(md_ctrl->trm_wake_lock, 10 * 1000);
 	ccci_md_exception_notify(md, MD_WDT);
 	return IRQ_HANDLED;
 }
 
 #ifdef ENABLE_HS1_POLLING_TIMER
-void md_cd_hs1_polling_timer_func(unsigned long data)
+void md_cd_hs1_polling_timer_func(struct timer_list *t)
 {
-	struct ccci_modem *md = (struct ccci_modem *)data;
-	struct md_cd_ctrl *md_ctrl = (struct md_cd_ctrl *)md->private_data;
+	struct md_cd_ctrl *md_ctrl = timer_container_of(md_ctrl, t, hs1_polling_timer);
+	struct ccci_modem *md = md_ctrl->modem;
 
 	md->ops->dump_info(md, DUMP_FLAG_CCIF, NULL, 0);
 	if (md->md_state == BOOT_WAITING_FOR_HS1 || md->md_state == BOOT_WAITING_FOR_HS2)
@@ -1841,7 +1845,7 @@ static void md_cd_exception(struct ccci_modem *md, HIF_EX_STAGE stage)
 			CCCI_ERROR_LOG(md->index, TAG, "MD found wrong sequence number\n");
 			md->ops->dump_info(md, DUMP_FLAG_CLDMA, NULL, -1);
 		}
-		wake_lock_timeout(&md_ctrl->trm_wake_lock, 10 * HZ);
+		__pm_wakeup_event(md_ctrl->trm_wake_lock, 10 * 1000);
 		ccci_md_exception_notify(md, EX_INIT);
 		/* disable CLDMA except un-stop queues */
 		cldma_stop_for_ee(md);
@@ -1921,7 +1925,7 @@ static irqreturn_t md_cd_ccif_isr(int irq, void *data)
 		ccci_md_status_notice(md, IN, CCCI_SMEM_CH, -1, RX_IRQ);
 	}
 	if (md_ctrl->channel_id & (1<<AP_MD_PEER_WAKEUP))
-		wake_lock_timeout(&md_ctrl->peer_wake_lock, HZ);
+		__pm_wakeup_event(md_ctrl->peer_wake_lock, 1000);
 	if (md_ctrl->channel_id & (1<<AP_MD_SEQ_ERROR)) {
 		CCCI_ERROR_LOG(md->index, TAG, "MD check seq fail\n");
 		md->ops->dump_info(md, DUMP_FLAG_CCIF, NULL, 0);
@@ -2238,7 +2242,7 @@ static void md_cldma_clear(struct ccci_modem *md)
 	}
 	if (retry == 0 && cldma_read32(md_ctrl->cldma_ap_pdn_base, CLDMA_AP_CLDMA_IP_BUSY) != 0) {
 		CCCI_ERROR_LOG(md->index, TAG, "md_cldma_clear: wait md tx done failed.\n");
-		md_cd_traffic_monitor_func((unsigned long)md);
+		md_cd_traffic_monitor(md);
 		cldma_dump_register(md);
 	} else {
 		CCCI_NORMAL_LOG(md->index, TAG, "md_cldma_clear: md tx done\n");
@@ -2959,7 +2963,7 @@ static int md_cd_send_runtime_data(struct ccci_modem *md, unsigned int tx_ch, un
 #endif
 
 #ifdef FEATURE_MD_GET_CLIB_TIME
-	struct timeval t;
+	struct timespec64 t;
 #endif
 
 	if (md->runtime_version == AP_MD_HS_V2) {
@@ -3065,7 +3069,7 @@ static int md_cd_send_runtime_data(struct ccci_modem *md, unsigned int tx_ch, un
 	CCCI_DEBUG_LOG(md->index, TAG, "FEATURE_MD_GET_CLIB_TIME is on\n");
 	runtime->support_mask |= (FEATURE_SUPPORT << (MISC_MD_CLIB_TIME * 2));
 
-	do_gettimeofday(&t);
+	ktime_get_real_ts64(&t);
 
 	/* set seconds information */
 	runtime->feature_6_val[0] = ((unsigned int *)&t.tv_sec)[0];
@@ -3437,7 +3441,7 @@ static ssize_t md_cd_control_store(struct ccci_modem *md, const char *buf, size_
 	}
 	size = strlen("scp_msgrcv");
 	if (strncmp(buf, "scp_msgrcv", size) == 0) {
-		void __iomem *gipc_in_3 = ioremap_nocache(0x100A0038, 0x4);
+		void __iomem *gipc_in_3 = ioremap(0x100A0038, 0x4);
 
 		ccci_write32(gipc_in_3, 0, ccci_read32(gipc_in_3, 0) | 0x1);
 		CCCI_NORMAL_LOG(md->index, TAG, "IPI SCP test msg recv\n");
@@ -3684,15 +3688,13 @@ static int ccci_modem_probe(struct platform_device *plat_dev)
 	md_ctrl->txq_active = 0;
 	md_ctrl->rxq_active = 0;
 	snprintf(md_ctrl->trm_wakelock_name, sizeof(md_ctrl->trm_wakelock_name), "md%d_cldma_trm", md_id + 1);
-	wake_lock_init(&md_ctrl->trm_wake_lock, WAKE_LOCK_SUSPEND, md_ctrl->trm_wakelock_name);
+	md_ctrl->trm_wake_lock = wakeup_source_register(NULL, md_ctrl->trm_wakelock_name);
 	snprintf(md_ctrl->peer_wakelock_name, sizeof(md_ctrl->peer_wakelock_name), "md%d_cldma_peer", md_id + 1);
-	wake_lock_init(&md_ctrl->peer_wake_lock, WAKE_LOCK_SUSPEND, md_ctrl->peer_wakelock_name);
+	md_ctrl->peer_wake_lock = wakeup_source_register(NULL, md_ctrl->peer_wakelock_name);
 	INIT_WORK(&md_ctrl->ccif_work, md_cd_ccif_work);
 	tasklet_init(&md_ctrl->cldma_rxq0_task, md_cldma_rxq0_tasklet, (unsigned long)md);
 #ifdef ENABLE_HS1_POLLING_TIMER
-	init_timer(&md_ctrl->hs1_polling_timer);
-	md_ctrl->hs1_polling_timer.function = md_cd_hs1_polling_timer_func;
-	md_ctrl->hs1_polling_timer.data = (unsigned long)md;
+	timer_setup(&md_ctrl->hs1_polling_timer, md_cd_hs1_polling_timer_func, 0);
 #endif
 	spin_lock_init(&md_ctrl->cldma_timeout_lock);
 	for (i = 0; i < QUEUE_LEN(md_ctrl->txq); i++)
@@ -3714,9 +3716,7 @@ static int ccci_modem_probe(struct platform_device *plat_dev)
 	atomic_set(&md_ctrl->cldma_irq_enabled, 1);
 	atomic_set(&md_ctrl->ccif_irq_enabled, 1);
 #if TRAFFIC_MONITOR_INTERVAL
-	init_timer(&md_ctrl->traffic_monitor);
-	md_ctrl->traffic_monitor.function = md_cd_traffic_monitor_func;
-	md_ctrl->traffic_monitor.data = (unsigned long)md;
+	timer_setup(&md_ctrl->traffic_monitor, md_cd_traffic_monitor_func, 0);
 #endif
 	/* register modem */
 	ccci_md_register(md);

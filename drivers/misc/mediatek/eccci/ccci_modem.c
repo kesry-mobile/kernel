@@ -105,7 +105,7 @@ void ccci_md_config(struct ccci_modem *md)
 	/* MD image */
 	md->mem_layout.md_region_phy = md_resv_mem_addr;
 	md->mem_layout.md_region_size = md_resv_mem_size;
-	md->mem_layout.md_region_vir = ioremap_nocache(md->mem_layout.md_region_phy, MD_IMG_DUMP_SIZE);
+	md->mem_layout.md_region_vir = ioremap(md->mem_layout.md_region_phy, MD_IMG_DUMP_SIZE);
 		/* do not remap whole region, consume too much vmalloc space */
 	/* DSP image */
 	md->mem_layout.dsp_region_phy = 0;
@@ -115,7 +115,7 @@ void ccci_md_config(struct ccci_modem *md)
 	md->mem_layout.smem_region_phy = md_resv_smem_addr;
 	md->mem_layout.smem_region_size = md_resv_smem_size;
 	md->mem_layout.smem_region_vir =
-	    ioremap_nocache(md->mem_layout.smem_region_phy, md->mem_layout.smem_region_size);
+	    ioremap(md->mem_layout.smem_region_phy, md->mem_layout.smem_region_size);
 
 	/* exception region */
 	md->smem_layout.ccci_exp_smem_base_phy = md->mem_layout.smem_region_phy + CCCI_SMEM_OFFSET_EXCEPTION;
@@ -202,7 +202,7 @@ void ccci_md_config(struct ccci_modem *md)
 	get_md1_md3_resv_smem_info(md->index, &md->mem_layout.md1_md3_smem_phy,
 		&md->mem_layout.md1_md3_smem_size);
 	md->mem_layout.md1_md3_smem_vir =
-	    ioremap_nocache(md->mem_layout.md1_md3_smem_phy, md->mem_layout.md1_md3_smem_size);
+	    ioremap(md->mem_layout.md1_md3_smem_phy, md->mem_layout.md1_md3_smem_size);
 
 	/* updae image info */
 	md->img_info[IMG_MD].type = IMG_MD;
@@ -605,7 +605,7 @@ int ccci_md_prepare_runtime_data(struct ccci_modem *md, struct sk_buff *skb)
 	struct md_query_ap_feature md_feature_ap;
 	struct ccci_runtime_boot_info boot_info;
 	unsigned int random_seed = 0;
-	struct timeval t;
+	struct timespec64 t;
 #ifdef FEATURE_C2K_ALWAYS_ON
 	unsigned int c2k_flags = 0;
 #endif
@@ -779,7 +779,7 @@ int ccci_md_prepare_runtime_data(struct ccci_modem *md, struct sk_buff *skb)
 				break;
 			case MISC_INFO_CLIB_TIME:
 				rt_feature.data_len = sizeof(struct ccci_misc_info_element);
-				do_gettimeofday(&t);
+				ktime_get_real_ts64(&t);
 
 				/*set seconds information */
 				rt_f_element.feature[0] = ((unsigned int *)&t.tv_sec)[0];

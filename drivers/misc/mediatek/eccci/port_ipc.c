@@ -78,7 +78,7 @@ static int port_ipc_ack_recv_skb(struct ccci_port *port, struct sk_buff *skb)
 	clear_bit(CCCI_TASK_PENDING, &ipc_ctrl->flag);
 	wake_up_all(&ipc_ctrl->tx_wq);
 	ccci_free_skb(skb);
-	wake_lock_timeout(&port->rx_wakelock, HZ / 2);
+	__pm_wakeup_event(port->rx_wakelock, 500);
 	return 0;
 }
 
@@ -566,9 +566,9 @@ int send_new_time_to_md(struct ccci_modem *md, int tz)
 	ipc_ilm_t in_ilm;
 	char local_param[sizeof(local_para_struct) + 16];
 	unsigned int timeinfo[4];
-	struct timeval tv = { 0 };
+	struct timespec64 tv = { 0 };
 
-	do_gettimeofday(&tv);
+	ktime_get_real_ts64(&tv);
 
 	timeinfo[0] = tv.tv_sec;
 	timeinfo[1] = sizeof(tv.tv_sec) > 4 ? tv.tv_sec >> 32 : 0;

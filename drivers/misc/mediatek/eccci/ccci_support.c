@@ -15,7 +15,6 @@
 #include <linux/syscalls.h>
 #include <linux/module.h>
 #include <linux/memblock.h>
-#include <asm/setup.h>
 #include <linux/of_fdt.h>
 #include <mt-plat/mt_ccci_common.h>
 #include "ccci_config.h"

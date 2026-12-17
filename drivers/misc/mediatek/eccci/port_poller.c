@@ -36,17 +36,17 @@ static void status_msg_handler(struct ccci_port *port, struct sk_buff *skb)
 	struct port_md_status_poller *status_poller = port->private_data;
 
 	port_proxy_record_rx_sched_time(port->port_proxy, CCCI_STATUS_RX);
-	del_timer(&status_poller->md_status_timeout);
+	timer_delete(&status_poller->md_status_timeout);
 	ccci_util_cmpt_mem_dump(port->md_id, CCCI_DUMP_REPEAT, skb->data, skb->len);
 	ccci_free_skb(skb);
 	if (port_proxy_get_md_state(port->port_proxy) == READY)
 		mod_timer(&status_poller->md_status_poller, jiffies + POLLING_INTERVAL_TIME * HZ);
 }
 
-static void md_status_poller_func(unsigned long data)
+static void md_status_poller_func(struct timer_list *t)
 {
-	struct ccci_port *port = (struct ccci_port *)data;
-	struct port_md_status_poller *status_poller = port->private_data;
+	struct port_md_status_poller *status_poller = timer_container_of(status_poller, t, md_status_poller);
+	struct ccci_port *port = status_poller->port;
 	int md_id = port->md_id;
 	int ret = 0;
 
@@ -58,7 +58,7 @@ static void md_status_poller_func(unsigned long data)
 
 	if (ret) {
 		CCCI_ERROR_LOG(md_id, KERN, "fail to send modem status polling msg ret=%d\n", ret);
-		del_timer(&status_poller->md_status_timeout);
+		timer_delete(&status_poller->md_status_timeout);
 		if ((ret == -EBUSY || (ret == -CCCI_ERR_ALLOCATE_MEMORY_FAIL))
 			&& port_proxy_get_md_state(port->port_proxy) == READY) {
 			if (status_poller->md_status_poller_flag & MD_STATUS_POLL_BUSY) {
@@ -75,10 +75,10 @@ static void md_status_poller_func(unsigned long data)
 	}
 }
 
-static void md_status_timeout_func(unsigned long data)
+static void md_status_timeout_func(struct timer_list *t)
 {
-	struct ccci_port *port = (struct ccci_port *)data;
-	struct port_md_status_poller *status_poller = port->private_data;
+	struct port_md_status_poller *status_poller = timer_container_of(status_poller, t, md_status_timeout);
+	struct ccci_port *port = status_poller->port;
 	int md_id = port->md_id;
 
 	if (status_poller->md_status_poller_flag & MD_STATUS_ASSERTED) {
@@ -101,8 +101,8 @@ static void port_poller_md_state_notice(struct ccci_port *port, MD_STATE state)
 	switch (state) {
 	case EXCEPTION:
 	case WAITING_TO_STOP:
-		del_timer(&status_poller->md_status_poller);
-		del_timer(&status_poller->md_status_timeout);
+		timer_delete(&status_poller->md_status_poller);
+		timer_delete(&status_poller->md_status_timeout);
 		status_poller->md_status_poller_flag = 0;
 		break;
 	default:
@@ -123,7 +123,7 @@ void port_poller_stop(struct ccci_port *port)
 #ifdef FEATURE_POLL_MD_EN
 	struct port_md_status_poller *status_poller = port->private_data;
 
-	del_timer(&status_poller->md_status_poller);
+	timer_delete(&status_poller->md_status_poller);
 #endif
 }
 
@@ -140,12 +140,9 @@ static int port_poller_init(struct ccci_port *port)
 	port->skb_handler = &status_msg_handler;
 	status_poller = kzalloc(sizeof(struct port_md_status_poller), GFP_KERNEL);
 	port->private_data = status_poller;
-	init_timer(&status_poller->md_status_poller);
-	status_poller->md_status_poller.function = md_status_poller_func;
-	status_poller->md_status_poller.data = (unsigned long)port;
-	init_timer(&status_poller->md_status_timeout);
-	status_poller->md_status_timeout.function = md_status_timeout_func;
-	status_poller->md_status_timeout.data = (unsigned long)port;
+	status_poller->port = port;
+	timer_setup(&status_poller->md_status_poller, md_status_poller_func, 0);
+	timer_setup(&status_poller->md_status_timeout, md_status_timeout_func, 0);
 
 	return 0;
 }
