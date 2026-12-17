@@ -125,3 +125,83 @@ void clk_buf_save_afc_val(unsigned int afcdac)
 
 /* vendor 的 26MHz 时钟缓冲驱动里的锁；替身实现只用它做互斥，实际不操作时钟 */
 DEFINE_MUTEX(clk_buf_ctrl_lock);
+
+/* ---- ADC（auxadc）未移植：RPC 里的模数查询返回 0 ---- */
+int IMM_get_adc_channel_num(char *channel_name, int len)
+{
+	return 0;
+}
+int IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
+{
+	if (rawdata)
+		*rawdata = 0;
+	return 0;
+}
+
+/* ---- 内存布局：V168 2 GiB DRAM，物理基址 0x40000000 ---- */
+phys_addr_t get_phys_offset(void)
+{
+	return 0x40000000;
+}
+phys_addr_t get_max_DRAM_size(void)
+{
+	return 0x80000000;
+}
+
+/* ---- vendor 的 IRQ 状态打印接口，没有对应实现 ---- */
+void mt_irq_dump_status(int irq)
+{
+	pr_debug("[ccci] mt_irq_dump_status(%d) skipped\n", irq);
+}
+
+/*
+ * ---- ccmni（AP<->MD 数据网卡）驱动尚未移植 ----
+ * port_net.c 直接调用 ccmni_ops 的函数指针；这里给一个安全的占位实现：
+ * init 成功但不创建 netdev，rx 回调直接释放 skb，get_ch 返回一个静态通道，
+ * 其余回调为空操作。等 ccmni 移植进来后删掉这段。
+ */
+#include "ccmni.h"
+
+static struct ccmni_ch ccmni_stub_ch;
+static int ccmni_stub_init(int md_id, ccmni_ccci_ops_t *ccci_info)
+{
+	return 0;
+}
+static int ccmni_stub_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb, void *priv_data)
+{
+	if (skb)
+		kfree_skb(skb);
+	return 0;
+}
+static void ccmni_stub_md_state_callback(int md_id, int ccmni_idx, MD_STATE state, int is_ack)
+{
+}
+static void ccmni_stub_exit(int md_id)
+{
+}
+static void ccmni_stub_dump(int md_id, int ccmni_idx, unsigned int flag)
+{
+}
+static void ccmni_stub_dump_rx_status(int md_id, int ccmni_idx, unsigned long long *status)
+{
+}
+static struct ccmni_ch *ccmni_stub_get_ch(int md_id, int ccmni_idx)
+{
+	return &ccmni_stub_ch;
+}
+static int ccmni_stub_is_ack_skb(int md_id, struct sk_buff *skb)
+{
+	return 0;
+}
+
+struct ccmni_dev_ops ccmni_ops = {
+	.skb_alloc_size = 0,
+	.init = ccmni_stub_init,
+	.rx_callback = ccmni_stub_rx_callback,
+	.md_state_callback = ccmni_stub_md_state_callback,
+	.exit = ccmni_stub_exit,
+	.dump = ccmni_stub_dump,
+	.dump_rx_status = ccmni_stub_dump_rx_status,
+	.get_ch = ccmni_stub_get_ch,
+	.is_ack_skb = ccmni_stub_is_ack_skb,
+};
