@@ -32,6 +32,7 @@
 #include <linux/types.h>
 #include <linux/watchdog.h>
 #include <linux/interrupt.h>
+#include <asm/v168_marker.h>
 
 #define WDT_MAX_TIMEOUT		31
 #define WDT_MIN_TIMEOUT		2
@@ -353,9 +354,19 @@ static int __init mtk_wdt_early_disable(void)
 	writel(reg, base + WDT_MODE);
 
 	pr_info("mtk-wdt: watchdog disabled at boot (early, WDT_MODE=0x%08x)\n", reg);
+	/* V168 启动调试：屏幕填红 = 已跑到 early_initcall（WDT 提前关闭完成） */
+	v168_fb_color(V168_COLOR_RED);
 	return 0;
 }
 early_initcall(mtk_wdt_early_disable);
+
+/* V168 启动调试：屏幕填蓝 = 已跑到 late_initcall */
+static int __init v168_marker_late(void)
+{
+	v168_fb_color(V168_COLOR_BLUE);
+	return 0;
+}
+late_initcall(v168_marker_late);
 
 static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 {
@@ -485,8 +496,11 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 		return PTR_ERR(mtk_wdt->wdt_base);
 
 	/* V168: 先按原厂关闭序列停掉 bootloader 留下的 WDT，再申请 bark IRQ */
-	if (of_property_read_bool(dev->of_node, "mediatek,disable-at-boot"))
+	if (of_property_read_bool(dev->of_node, "mediatek,disable-at-boot")) {
 		mtk_wdt_disable_at_boot(dev, mtk_wdt);
+		/* V168 启动调试：屏幕填绿 = 已跑到 mtk_wdt probe（device_initcall 阶段） */
+		v168_fb_color(V168_COLOR_GREEN);
+	}
 
 	irq = platform_get_irq_optional(pdev, 0);
 	if (irq > 0) {

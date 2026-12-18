@@ -73,6 +73,7 @@
 #include <linux/device/driver.h>
 #include <linux/kthread.h>
 #include <linux/sched.h>
+#include <asm/v168_marker.h>
 #include <linux/sched/init.h>
 #include <linux/signal.h>
 #include <linux/idr.h>
@@ -1599,6 +1600,9 @@ static int __ref kernel_init(void *unused)
 	rcu_end_inkernel_boot();
 
 	do_sysctl_args();
+
+	/* V168 启动调试：屏幕填黄 = 内核初始化完成，即将运行 /init */
+	v168_fb_color(V168_COLOR_YELLOW);
 
 	if (ramdisk_execute_command) {
 		ret = run_init_process(ramdisk_execute_command);
