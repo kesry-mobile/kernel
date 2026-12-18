@@ -316,6 +316,46 @@ static void mtk_wdt_disable_at_boot(struct device *dev,
 	dev_info(dev, "watchdog disabled at boot (WDT_MODE=0x%08x)\n", reg);
 }
 
+/*
+ * V168: 把 bootloader 留下的 WDT 关闭提前到 early_initcall。
+ *
+ * 为什么不等 driver probe：bootloader（preloader/LK）留在运行状态的 WDT 超时只有
+ * 约 10 s（DTS timeout-sec = 10），而 platform driver 的 probe 在 device_initcall
+ * 之后才跑；如果内核在 device_initcall 之前卡住（或者启动较慢），WDT 会在
+ * disable-at-boot 之前就把 SoC 复位。提前到 early_initcall（DT 已展开、ioremap 可用、
+ * earlycon 已就绪，能打日志）后，只要内核能跑到 initcall 阶段，WDT 就会被停掉。
+ */
+static int __init mtk_wdt_early_disable(void)
+{
+	struct device_node *np;
+	void __iomem *base;
+	u32 reg;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6735-wdt");
+	if (!np)
+		return 0;
+	if (!of_property_read_bool(np, "mediatek,disable-at-boot")) {
+		of_node_put(np);
+		return 0;
+	}
+	base = of_iomap(np, 0);
+	of_node_put(np);
+	if (!base)
+		return 0;
+
+	writel(WDT_LENGTH_TIMEOUT(30 << 6) | WDT_LENGTH_KEY, base + WDT_LENGTH);
+	writel(WDT_RST_RELOAD, base + WDT_RST);
+	reg = readl(base + WDT_MODE);
+	reg &= ~(WDT_MODE_EN | WDT_MODE_EXT_POL_HIGH |
+		 WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
+	reg |= WDT_MODE_KEY | WDT_MODE_EXRST_EN | WDT_MODE_AUTO_START;
+	writel(reg, base + WDT_MODE);
+
+	pr_info("mtk-wdt: watchdog disabled at boot (early, WDT_MODE=0x%08x)\n", reg);
+	return 0;
+}
+early_initcall(mtk_wdt_early_disable);
+
 static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
