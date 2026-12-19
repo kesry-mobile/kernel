@@ -542,6 +542,78 @@ static const struct mtk_thermal_data mt2701_thermal_data = {
 	.version = MTK_THERMAL_V1,
 };
 
+/* MT6735 / MT6737T thermal sensor data */
+#define MT6735_TEMP_AUXADC_CHANNEL	11
+#define MT6735_CALIBRATION	165
+#define MT6735_NUM_CONTROLLER	1
+#define MT6735_NUM_BANKS	3
+#define MT6735_NUM_SENSORS	3
+#define MT6735_NUM_SENSORS_PER_ZONE	1
+#define MT6735_TS1	0
+#define MT6735_TS2	1
+#define MT6735_TS3	2
+
+static const int mt6735_msr[MT6735_NUM_SENSORS_PER_ZONE] = { TEMP_MSR0 };
+static const int mt6735_adcpnp[MT6735_NUM_SENSORS_PER_ZONE] = { TEMP_ADCPNP0 };
+
+static const int mt6735_mux_values[MT6735_NUM_SENSORS] = { 0, 1, 2 };
+static const int mt6735_tc_offset[MT6735_NUM_CONTROLLER] = { 0x0, };
+
+static const int mt6735_vts_index[MT6735_NUM_SENSORS] = { VTS1, VTS2, VTS3 };
+
+/*
+ * PORT(v168): bank layout for MT6735/MT6737T.
+ *
+ * The vendor BSP ships only the header for this block, so the layout is taken
+ * from the vendor's own runtime view instead: the stock Android firmware
+ * exposes one thermal zone per MCU sensor (mtkts1/mtkts2/mtkts3 in
+ * /sys/class/thermal, plus tzts1..tzts3 in /proc/driver/thermal) and reports
+ * three calibration values g_o_vtsmcu1/2/3 - i.e. this SoC has three MCU
+ * sensors, not four, and no usable ABB sensor (the vendor's "pa" zone reads
+ * -127 C, its not-present marker).
+ *
+ * So: one sensor per bank, bank N = MCU sensor N.  The thermal core only ever
+ * looks at the MAXIMUM over the banks (mtk_read_temp()), which is exactly what
+ * the vendor's "cpu" zone does (it reported the same value as mtkts2), so a
+ * like-for-like comparison against Android is possible (docs/18).
+ */
+static const int mt6735_bank_data_ts1[1] = { MT6735_TS1 };
+static const int mt6735_bank_data_ts2[1] = { MT6735_TS2 };
+static const int mt6735_bank_data_ts3[1] = { MT6735_TS3 };
+
+/*
+ * The MT6735/MT6737T thermal controller lives at 0x1100b000, i.e. the same
+ * address and the same V1 register layout as MT8173/MT2701 (the vendor DTS has
+ * therm_ctrl@1100b000 next to the same AUXADC at 0x11001000 and APMIXEDSYS at
+ * 0x10209000), hence cali_val = 165 and MTK_THERMAL_V1.
+ */
+static const struct mtk_thermal_data mt6735_thermal_data = {
+	.auxadc_channel = MT6735_TEMP_AUXADC_CHANNEL,
+	.num_banks = MT6735_NUM_BANKS,
+	.num_sensors = MT6735_NUM_SENSORS,
+	.vts_index = mt6735_vts_index,
+	.cali_val = MT6735_CALIBRATION,
+	.num_controller = MT6735_NUM_CONTROLLER,
+	.controller_offset = mt6735_tc_offset,
+	.need_switch_bank = true,
+	.bank_data = {
+		{
+			.num_sensors = 1,
+			.sensors = mt6735_bank_data_ts1,
+		}, {
+			.num_sensors = 1,
+			.sensors = mt6735_bank_data_ts2,
+		}, {
+			.num_sensors = 1,
+			.sensors = mt6735_bank_data_ts3,
+		},
+	},
+	.msr = mt6735_msr,
+	.adcpnp = mt6735_adcpnp,
+	.sensor_mux_values = mt6735_mux_values,
+	.version = MTK_THERMAL_V1,
+};
+
 /*
  * The MT8365 thermal controller has one bank, which can read up to
  * four temperature sensors simultaneously. The MT8365 has a total of 3
@@ -1070,6 +1142,55 @@ static int mtk_thermal_extract_efuse_v3(struct mtk_thermal *mt, u32 *buf)
 	return 0;
 }
 
+/*
+ * PORT(v168): explicit, board-supplied thermal calibration.
+ *
+ * This board has no nvmem "calibration-data" cell and the SoC efuse words read
+ * back as zero, so the driver's defaults (adc_ge=512, vts=260, degc_cali=40)
+ * would give an absolute value that is off by several degrees.  The stock
+ * firmware prints its own calibration through
+ * /proc/driver/thermal/tzcpu_read_temperature, and those are the values this
+ * port verifies against (docs/18):
+ *
+ *   g_adc_ge_t=476  g_degc_cali=60  g_o_slope=0
+ *   g_o_vtsmcu1=163 g_o_vtsmcu2=162 g_o_vtsmcu3=158
+ *
+ * Layout of the property: <adc_ge degc_cali o_slope vts_sensor0 vts_sensor1 ...>
+ * i.e. three scalars followed by one vts entry per sensor.  An nvmem cell, if
+ * the hardware ever exposes one, is applied afterwards and wins.
+ */
+static void mtk_thermal_get_dt_calibration(struct device *dev,
+					   struct mtk_thermal *mt)
+{
+	u32 cal[3 + MAX_NUM_VTS];
+	int i, n;
+
+	n = device_property_count_u32(dev, "mediatek,thermal-calibration");
+	if (n < 3 + mt->conf->num_sensors) {
+		if (n > 0)
+			dev_warn(dev,
+				 "mediatek,thermal-calibration wants %d values, has %d\n",
+				 3 + mt->conf->num_sensors, n);
+		return;
+	}
+
+	n = min(n, (int)ARRAY_SIZE(cal));
+	if (device_property_read_u32_array(dev, "mediatek,thermal-calibration",
+					   cal, n))
+		return;
+
+	mt->adc_ge = cal[0];
+	mt->degc_cali = cal[1];
+	mt->o_slope = cal[2];
+	for (i = 0; i < mt->conf->num_sensors && i < MAX_NUM_VTS; i++)
+		mt->vts[i] = cal[3 + i];
+
+	dev_info(dev,
+		 "using DT calibration: adc_ge=%d degc_cali=%d o_slope=%d vts=%d/%d/%d\n",
+		 mt->adc_ge, mt->degc_cali, mt->o_slope,
+		 mt->vts[0], mt->vts[1], mt->vts[2]);
+}
+
 static int mtk_thermal_get_calibration_data(struct device *dev,
 					    struct mtk_thermal *mt)
 {
@@ -1085,6 +1206,9 @@ static int mtk_thermal_get_calibration_data(struct device *dev,
 		mt->vts[i] = 260;
 	mt->degc_cali = 40;
 	mt->o_slope = 0;
+
+	/* PORT(v168): board-supplied values, see the helper above. */
+	mtk_thermal_get_dt_calibration(dev, mt);
 
 	cell = nvmem_cell_get(dev, "calibration-data");
 	if (IS_ERR(cell)) {
@@ -1160,6 +1284,9 @@ static const struct of_device_id mtk_thermal_of_match[] = {
 	{
 		.compatible = "mediatek,mt8365-thermal",
 		.data = (void *)&mt8365_thermal_data,
+	}, {
+		.compatible = "mediatek,mt6735-thermal",
+		.data = (void *)&mt6735_thermal_data,
 	}, {
 	},
 };
