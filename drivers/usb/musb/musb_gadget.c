@@ -2070,6 +2070,16 @@ __acquires(musb->lock)
 	musb->g.a_alt_hnp_support = 0;
 	musb->g.a_hnp_support = 0;
 	musb->g.quirk_zlp_not_supp = 1;
+	/*
+	 * This UDC cannot split a received packet: the FIFO read is limited to
+	 * the request length and RXPKTRDY is cleared afterwards, so a request
+	 * shorter than the packet silently drops the rest of it.  FunctionFS
+	 * (adbd) reads 24-byte headers, so without this quirk the payload that
+	 * arrived in the same packet is lost and the next read never completes.
+	 * The quirk makes usb_ep_align_maybe() round OUT buffers up to a
+	 * maxpacket; FunctionFS then splits the extra bytes itself.
+	 */
+	musb->g.quirk_ep_out_aligned_size = 1;
 
 	/* Normal reset, as B-Device;
 	 * or else after HNP, as A-Device

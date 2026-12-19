@@ -118,6 +118,19 @@
 #define P2C_RG_AVALID			BIT(2)
 #define P2C_RG_IDDIG			BIT(1)
 
+/*
+ * PORT(v168) ROUND 98: the remaining RG/force bits of U3P_U2PHYDTM1, taken from
+ * MediaTek's own usb20 driver for this SoC.  Bits 8..13 are the force enables
+ * of the six RG values in bits 5..0; the vendor sets *all six* when it forces
+ * the PHY into host mode (CLR8(0x6c,0x10); SET8(0x6c,0x2d); SET8(0x6d,0x3f)).
+ */
+#define P2C_RG_IDPULLUP			BIT(0)
+#define P2C_RG_BVALID			BIT(3)
+#define P2C_FORCE_MODE_MASK		GENMASK(13, 8)
+#define P2C_RG_MODE_MASK		GENMASK(5, 0)
+#define P2C_HOST_RG			(P2C_RG_IDPULLUP | P2C_RG_AVALID | \
+					 P2C_RG_BVALID | P2C_RG_VBUSVALID)
+
 #define U3P_U2PHYBC12C		0x080
 #define P2C_RG_CHGDT_EN		BIT(0)
 
@@ -934,16 +947,59 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 	u32 tmp;
 
 	tmp = readl(u2_banks->com + U3P_U2PHYDTM1);
+	/*
+	 * u2_phy_instance_power_on() parks the PHY in device mode
+	 * (P2C_FORCE_ENTER_DEVICE_MODE), which otherwise overrides the IDDIG
+	 * force below: the controller keeps reporting BDEVICE=1 in
+	 * MUSB_DEVCTL and the glue's SESSION write is ignored, so host mode
+	 * could never be entered.  Make the requested mode authoritative.
+	 */
 	switch (mode) {
 	case PHY_MODE_USB_DEVICE:
-		tmp |= P2C_FORCE_IDDIG | P2C_RG_IDDIG;
+		/*
+		 * ROUND 179: vendor's host->device sequence, literally.
+		 *
+		 * usb20/mt6735/usb20_host.c musb_id_pin_work() puts the PHY
+		 * through idle before entering device mode:
+		 *     SET8(0x6c, 0x11)  VBUSVALID=0 AVALID=0 BVALID=0
+		 *                       SESSEND=1 IDPULLUP=1
+		 *     CLR8(0x6c, 0x2e)  clear VBUSVALID|BVALID|AVALID|IDDIG
+		 *     SET8(0x6d, 0x3f)  all force bits on
+		 * and only later (usb20_phy.c) writes 0x6c = 0x2f.
+		 *
+		 * Writing 0x2f directly - as this driver used to - keeps the
+		 * host-mode "VBUSVALID|BVALID|AVALID forced high" residue,
+		 * which leaves MUSB unable to start a B session after a host
+		 * session (gadget bound, adbd running, host never enumerates).
+		 */
+		tmp &= ~(P2C_RG_VBUSVALID | P2C_RG_BVALID | P2C_RG_AVALID);
+		tmp |= P2C_RG_SESSEND | P2C_RG_IDPULLUP | P2C_FORCE_MODE_MASK;
+		writel(tmp, u2_banks->com + U3P_U2PHYDTM1);
+		udelay(1000);
+
+		tmp &= ~P2C_RG_MODE_MASK;
+		tmp |= P2C_RG_IDPULLUP | P2C_RG_VBUSVALID | P2C_RG_AVALID |
+		       P2C_RG_BVALID | P2C_RG_IDDIG |
+		       P2C_FORCE_IDDIG | P2C_FORCE_ENTER_DEVICE_MODE;
 		break;
 	case PHY_MODE_USB_HOST:
-		tmp |= P2C_FORCE_IDDIG;
-		tmp &= ~P2C_RG_IDDIG;
+		/*
+		 * PORT(v168) ROUND 98: the vendor glue drives the PHY through
+		 * "idle" first and into host mode 5 ms later
+		 * (SET8(0x6c,0x11) ... mdelay(5) ... SET8(0x6c,0x2d) with
+		 * SET8(0x6d,0x3f)).  Writing only the host value leaves the
+		 * controller reporting BDEVICE=1, so keep the two-step.
+		 */
+		tmp &= ~(P2C_FORCE_MODE_MASK | P2C_RG_MODE_MASK);
+		tmp |= P2C_FORCE_MODE_MASK | P2C_RG_IDPULLUP | P2C_RG_SESSEND;
+		writel(tmp, u2_banks->com + U3P_U2PHYDTM1);
+		msleep(5);
+		tmp &= ~P2C_RG_MODE_MASK;
+		tmp |= P2C_HOST_RG;
 		break;
 	case PHY_MODE_USB_OTG:
-		tmp &= ~(P2C_FORCE_IDDIG | P2C_RG_IDDIG);
+		tmp &= ~(P2C_FORCE_IDDIG | P2C_RG_IDDIG |
+			 P2C_FORCE_ENTER_DEVICE_MODE);
 		break;
 	default:
 		return;
