@@ -234,9 +234,27 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 
 	wdt_base = mtk_wdt->wdt_base;
 
-	/* Enable reset in order to issue a system reset instead of an IRQ */
+	/*
+	 * R147: enable EXRST (external reset) as well, not just the software
+	 * reset.
+	 *
+	 * WDT_SWRST alone only resets the AP: the PMIC keeps the rails up and the
+	 * SoC never sees a power cycle.  On this MT6737T board the preloader
+	 * treats such a warm reset as an unfinished boot and parks in
+	 * preloader/USB-download mode - seen as "every reboot ends up in MTK
+	 * preload and has to be restarted by hand" (Windows shows
+	 * "PreLoader USB VCOM Port" for minutes, then either continues late or
+	 * needs a power cycle).  The stock vendor kernel resets with
+	 * WDT_MODE = 0x14 - EXRST_EN(bit2) | AUTO_START(bit4) - i.e. an external
+	 * reset that power-cycles the board, which is why `reboot` from Android
+	 * always came back cleanly.
+	 *
+	 * EXRST is wired to the PMIC on this platform, so this makes a mainline
+	 * reboot behave exactly like the vendor one.
+	 */
 	reg = readl(wdt_base + WDT_MODE);
 	reg &= ~WDT_MODE_IRQ_EN;
+	reg |= WDT_MODE_EXRST_EN;
 	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 
 	while (1) {
