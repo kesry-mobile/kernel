@@ -1055,6 +1055,31 @@ static void mtk_iommu_get_resv_regions(struct device *dev,
 	}
 }
 
+/*
+ * PORT(v168): per-device default domain.
+ *
+ * On MT6735/MT6737 whether a device is DMA-translated is a property of the
+ * device, not of the whole machine: the peripherals in this port that still
+ * publish physical addresses (the LK frame buffer hand-over and everything
+ * that grew up around it) are happy with the identity mapping, while the video
+ * encoder can only master the low 256 MiB of its own 32-bit address space and
+ * therefore *needs* translation - with identity mapping its DMA silently goes
+ * nowhere (round 156: status bits and byte counts arrive, no byte reaches
+ * DRAM).
+ *
+ * Pinning the encoder to a translating domain here means the encoder works
+ * regardless of how the kernel is booted; no global command line switch is
+ * needed to make it reachable.
+ */
+static int mtk_iommu_def_domain_type(struct device *dev)
+{
+	if (dev->of_node &&
+	    of_device_is_compatible(dev->of_node, "mediatek,mt6737-venc"))
+		return IOMMU_DOMAIN_DMA;
+
+	return 0;
+}
+
 static const struct iommu_ops mtk_iommu_ops = {
 	.identity_domain = &mtk_iommu_identity_domain,
 	.domain_alloc_paging = mtk_iommu_domain_alloc_paging,
@@ -1062,6 +1087,7 @@ static const struct iommu_ops mtk_iommu_ops = {
 	.release_device	= mtk_iommu_release_device,
 	.device_group	= mtk_iommu_device_group,
 	.of_xlate	= mtk_iommu_of_xlate,
+	.def_domain_type = mtk_iommu_def_domain_type,
 	.get_resv_regions = mtk_iommu_get_resv_regions,
 	.owner		= THIS_MODULE,
 	.default_domain_ops = &(const struct iommu_domain_ops) {

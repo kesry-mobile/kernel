@@ -806,6 +806,29 @@ static const struct gce_plat gce_plat_mt8173 = {
 	.gce_num = 1
 };
 
+/*
+ * MT6735 ? GCE ? MT8173 ??????????????????
+ *   WARM_RESET 0x00 / ENABLE 0x04 / SUSPEND 0x08 / STATUS 0x0c
+ *   IRQ_STATUS 0x10 / IRQ_ENABLE 0x14 / CURR_ADDR 0x20 / END_ADDR 0x24
+ *   WAIT_TOKEN 0x30 / PRIORITY 0x40   ????? 0x100??? 0x80?
+ * ???? 0x60/0x64/0x68?GPR 0x80+4*id ????
+ * ?? (cmdq/v2) ? CMDQ_THR_*(id) ?? (0x080*id)+0x100+??????
+ * ??? 16??? DIP_CQ_THREAD0..15 ?? 16 ???
+ */
+static const struct gce_plat gce_plat_mt6735 = {
+	.thread_nr = 16,
+	.shift = 0,
+	.control_by_sw = false,
+	/*
+	 * MT6735 ? GCE ???? GCTL_VALUE ? GCE_DDR_EN ??? DRAM ????
+	 * ??????????????mt8173 ???? false????? GCTL??
+	 * ??? MT6735 ?????????????????????
+	 */
+	.sw_ddr_en = true,
+	.gce_vm = false,
+	.gce_num = 1
+};
+
 static const struct gce_plat gce_plat_mt8183 = {
 	.thread_nr = 24,
 	.shift = 0,
@@ -855,6 +878,7 @@ static const struct gce_plat gce_plat_mt8196 = {
 static const struct of_device_id cmdq_of_ids[] = {
 	{.compatible = "mediatek,mt6779-gce", .data = (void *)&gce_plat_mt6779},
 	{.compatible = "mediatek,mt8173-gce", .data = (void *)&gce_plat_mt8173},
+	{.compatible = "mediatek,mt6735-gce", .data = (void *)&gce_plat_mt6735},
 	{.compatible = "mediatek,mt8183-gce", .data = (void *)&gce_plat_mt8183},
 	{.compatible = "mediatek,mt8186-gce", .data = (void *)&gce_plat_mt8186},
 	{.compatible = "mediatek,mt8188-gce", .data = (void *)&gce_plat_mt8188},

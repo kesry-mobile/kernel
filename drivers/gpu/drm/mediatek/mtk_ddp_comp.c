@@ -643,6 +643,8 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node, struct mtk_d
 	struct mtk_ddp_comp_dev *priv;
 	int ret;
 
+	pr_debug("V168-TRACE mtk_ddp_comp_init enter\n");
+
 	if (comp_id >= DDP_COMPONENT_DRM_ID_MAX)
 		return -EINVAL;
 

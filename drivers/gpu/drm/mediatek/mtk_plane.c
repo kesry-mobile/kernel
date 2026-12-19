@@ -259,6 +259,34 @@ static int mtk_plane_atomic_check(struct drm_plane *plane,
 						   true, true);
 }
 
+/* PORT(v168) ROUND 44: rebuild the hardware description of one layer from the
+ * plane's *current* state and mark it for (re)write.
+ *
+ * The failing boot ends up with OVL SRC_CON == 0, i.e. the OVL has no layer at
+ * all: it scans nothing, never raises a frame-done, and fbcon's bring-up commit
+ * ends up waiting 10 s inside console_lock (which is what resets the phone).
+ * Whatever lost that write, re-deriving it from the state DRM still believes in
+ * is the action that puts a layer back.
+ */
+void mtk_plane_refresh_pending(struct drm_plane *plane)
+{
+	struct mtk_plane_state *st = to_mtk_plane_state(plane->state);
+	struct drm_plane_state *ps = plane->state;
+
+	if (ps && ps->crtc && ps->fb && ps->visible && ps->fb->obj[0])
+		mtk_plane_update_new_state(ps, st);
+	else
+		st->pending.enable = false;
+
+	st->pending.config = true;
+	st->pending.dirty = true;
+
+	pr_info("V168-PLANE-REFRESH plane=%u enable=%d addr=%#llx pitch=%u %ux%u\n",
+		plane->index, st->pending.enable,
+		(unsigned long long)st->pending.addr, st->pending.pitch,
+		st->pending.width, st->pending.height);
+}
+
 static void mtk_plane_atomic_disable(struct drm_plane *plane,
 				     struct drm_atomic_commit *state)
 {

@@ -28,3 +28,6 @@ obj-$(CONFIG_DRM_MEDIATEK_HDMI_V2) += mtk_hdmi_v2.o
 obj-$(CONFIG_DRM_MEDIATEK_HDMI_V2) += mtk_hdmi_ddc_v2.o
 
 obj-$(CONFIG_DRM_MEDIATEK_DP) += mtk_dp.o
+
+# PORT(v168): MT6735 display register peek/poke debug tool (module only)
+obj-m += v168-disp-debug.o

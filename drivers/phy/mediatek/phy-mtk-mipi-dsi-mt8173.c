@@ -119,6 +119,24 @@
 #define SW_LNT2_HSTX_PRE_OE		BIT(24)
 #define SW_LNT2_HSTX_OE			BIT(25)
 
+/* PORT(v168) ROUND 45: the full PHY state in one line, printed from the only
+ * context that may touch these registers (the driver's own power-on path).
+ */
+static void v168_mipi_tx_dump(struct mtk_mipi_tx *mipi_tx, const char *why)
+{
+	void __iomem *b = mipi_tx->regs;
+
+	pr_info("V168-MIPITX %s rate=%u con=%#x lc=%#x l0=%#x l1=%#x l2=%#x l3=%#x top=%#x bg=%#x pll0=%#x pll1=%#x pll2=%#x plltop=%#x pllpwr=%#x\n",
+		why, mipi_tx->data_rate,
+		readl(b + MIPITX_DSI_CON), readl(b + MIPITX_DSI_CLOCK_LANE),
+		readl(b + MIPITX_DSI_DATA_LANE0), readl(b + MIPITX_DSI_DATA_LANE1),
+		readl(b + MIPITX_DSI_DATA_LANE2), readl(b + MIPITX_DSI_DATA_LANE3),
+		readl(b + MIPITX_DSI_TOP_CON), readl(b + MIPITX_DSI_BG_CON),
+		readl(b + MIPITX_DSI_PLL_CON0), readl(b + MIPITX_DSI_PLL_CON1),
+		readl(b + MIPITX_DSI_PLL_CON2), readl(b + MIPITX_DSI_PLL_TOP),
+		readl(b + MIPITX_DSI_PLL_PWR));
+}
+
 static int mtk_mipi_tx_pll_prepare(struct clk_hw *hw)
 {
 	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
@@ -127,6 +145,7 @@ static int mtk_mipi_tx_pll_prepare(struct clk_hw *hw)
 	u64 pcw;
 
 	dev_dbg(mipi_tx->dev, "prepare: %u Hz\n", mipi_tx->data_rate);
+	pr_info("V168-MIPITX prepare enter rate=%u\n", mipi_tx->data_rate);
 
 	if (mipi_tx->data_rate >= 500000000) {
 		txdiv = 1;
@@ -149,6 +168,9 @@ static int mtk_mipi_tx_pll_prepare(struct clk_hw *hw)
 		txdiv0 = 2;
 		txdiv1 = 2;
 	} else {
+		/* PORT(v168) ROUND 45: this is a silent failure upstream. */
+		pr_err("V168-MIPITX prepare FAILS: data_rate=%u < 50 Mbps, PLL not programmed\n",
+		       mipi_tx->data_rate);
 		return -EINVAL;
 	}
 
@@ -195,6 +217,8 @@ static int mtk_mipi_tx_pll_prepare(struct clk_hw *hw)
 	 */
 	pcw = div_u64(((u64)mipi_tx->data_rate * 2 * txdiv) << 24, 26000000);
 	writel(pcw, base + MIPITX_DSI_PLL_CON2);
+	pr_info("V168-MIPITX prepare rate=%u txdiv=%u txdiv0=%u txdiv1=%u pcw=%#llx (ref assumed 26 MHz)\n",
+		mipi_tx->data_rate, txdiv, txdiv0, txdiv1, (unsigned long long)pcw);
 
 	mtk_phy_set_bits(base + MIPITX_DSI_PLL_CON1, RG_DSI_MPPLL_SDM_FRA_EN);
 
@@ -208,6 +232,8 @@ static int mtk_mipi_tx_pll_prepare(struct clk_hw *hw)
 			     RG_DSI_MPPLL_PRESERVE,
 			     mipi_tx->driver_data->mppll_preserve);
 
+	v168_mipi_tx_dump(mipi_tx, "prepared");
+
 	return 0;
 }
 
@@ -217,6 +243,7 @@ static void mtk_mipi_tx_pll_unprepare(struct clk_hw *hw)
 	void __iomem *base = mipi_tx->regs;
 
 	dev_dbg(mipi_tx->dev, "unprepare\n");
+	v168_mipi_tx_dump(mipi_tx, "unprepare-before");
 
 	mtk_phy_clear_bits(base + MIPITX_DSI_PLL_CON0, RG_DSI_MPPLL_PLL_EN);
 

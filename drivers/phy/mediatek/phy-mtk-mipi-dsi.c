@@ -37,8 +37,14 @@ static int mtk_mipi_tx_power_on(struct phy *phy)
 
 	/* Power up core and enable PLL */
 	ret = clk_prepare_enable(mipi_tx->pll_hw.clk);
-	if (ret < 0)
+	if (ret < 0) {
+		/* PORT(v168) ROUND 45: mtk_dsi.c discards this return value, so
+		 * without this line a dead MIPI TX PLL is completely silent.
+		 */
+		pr_err("V168-MIPITX power_on FAILED: clk_prepare_enable -> %d\n", ret);
 		return ret;
+	}
+	pr_info("V168-MIPITX power_on ok\n");
 
 	/* Enable DSI Lane LDO outputs, disable pad tie low */
 	mipi_tx->driver_data->mipi_tx_enable_signal(phy);
@@ -53,6 +59,7 @@ static int mtk_mipi_tx_power_off(struct phy *phy)
 	mipi_tx->driver_data->mipi_tx_disable_signal(phy);
 
 	/* Disable PLL and power down core */
+	pr_info("V168-MIPITX power_off\n");
 	clk_disable_unprepare(mipi_tx->pll_hw.clk);
 
 	return 0;
