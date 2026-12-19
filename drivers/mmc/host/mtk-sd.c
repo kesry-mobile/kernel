@@ -1309,13 +1309,29 @@ static void msdc_recheck_sdio_irq(struct msdc_host *host)
 	}
 }
 
+/*
+ * PORT(v168): 这条 warning 在「没插 TF 卡」时会每个轮询周期（cmd=5/55/1 超时）打一行，
+ * 把控制台/dmesg 刷满。默认降成 dev_dbg（用 dyndbg 或下面的参数再打开）：
+ *   echo 1 > /sys/module/mtk_sd/parameters/track_cmd_data_warn   （或 cmdline mtk_sd.track_cmd_data_warn=1）
+ *   echo 'file drivers/mmc/host/mtk-sd.c +p' > /sys/kernel/debug/dynamic_debug/control
+ */
+static bool track_cmd_data_warn;
+module_param_named(track_cmd_data_warn, track_cmd_data_warn, bool, 0644);
+MODULE_PARM_DESC(track_cmd_data_warn,
+		 "print per-command host->error warnings (default 0: dev_dbg only)");
+
 static void msdc_track_cmd_data(struct msdc_host *host, struct mmc_command *cmd)
 {
 	if (host->error &&
 	    ((!mmc_op_tuning(cmd->opcode) && !host->hs400_tuning) ||
-	     cmd->error == -ETIMEDOUT))
-		dev_warn(host->dev, "%s: cmd=%d arg=%08X; host->error=0x%08X\n",
-			 __func__, cmd->opcode, cmd->arg, host->error);
+	     cmd->error == -ETIMEDOUT)) {
+		if (track_cmd_data_warn)
+			dev_warn(host->dev, "%s: cmd=%d arg=%08X; host->error=0x%08X\n",
+				 __func__, cmd->opcode, cmd->arg, host->error);
+		else
+			dev_dbg(host->dev, "%s: cmd=%d arg=%08X; host->error=0x%08X\n",
+				__func__, cmd->opcode, cmd->arg, host->error);
+	}
 }
 
 static void msdc_request_done(struct msdc_host *host, struct mmc_request *mrq)
