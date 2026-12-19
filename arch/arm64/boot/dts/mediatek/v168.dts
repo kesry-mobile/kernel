@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * V168 (MT6737T) board — entry point for workflows/builders that look for
+ * v168*.dtb.  The actual board description is mt6735-v168-min.dts, which is
+ * what the port builds and boots; keep the two in sync via this include.
+ */
+#include "mt6735-v168-min.dts"

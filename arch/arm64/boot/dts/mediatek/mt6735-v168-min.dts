@@ -1,0 +1,1294 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Minimal V168 device tree.
+ *
+ * The SoC description comes from mt6735.dtsi (whose drivers are what we want
+ * to exercise), the board part below only adds memory, the framebuffer LK
+ * already set up and the command line the shim installs.
+ *
+ * The display chain (mmsys, disp_mutex, OVL0/COLOR0/DITHER0/RDMA0/DSI0 and
+ * the DSI PHY) is enabled further down; see the "Display" section for the
+ * history and for why only the main path is switched on.
+ *
+ * pwrap + mt6328 + mmc0 give us the eMMC, which the initramfs uses to dump
+ * the complete kernel log into the (disposable) cache partition.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/clock/mediatek,mt6735-infracfg.h>
+#include <dt-bindings/clock/mediatek,mt6735-pericfg.h>
+#include <dt-bindings/clock/mediatek,mt6735-imgsys.h>
+#include <dt-bindings/clock/mediatek,mt6735-topckgen.h>
+#include <dt-bindings/reset/mediatek,mt6735-pericfg.h>
+#include <dt-bindings/thermal/thermal.h>
+#include <dt-bindings/memory/mediatek,mt6735-m4u.h>
+#include "mt6735.dtsi"
+#include "mt6328.dtsi"
+
+/*
+ * build.sh injects the two initramfs addresses with
+ * "cpp -DRAMDISK_ADDR=... -DRAMDISK_END=..."; the guarded defaults below
+ * only exist so that a plain "make dtbs" in the kernel tree can still
+ * preprocess this file (that build is a syntax check, the shipped boot
+ * image is always packed from this copy by /root/v168/build.sh).
+ */
+#ifndef RAMDISK_ADDR
+#define RAMDISK_ADDR 0x44000000
+#endif
+#ifndef RAMDISK_END
+#define RAMDISK_END 0x45000000
+#endif
+
+/ {
+	model = "V168 (minimal)";
+	compatible = "v168,q5c62q-min", "mediatek,mt6735";
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "framebuffer";
+
+		/*
+		 * Filled in by build.sh (cpp -DRAMDISK_ADDR/-DRAMDISK_END):
+		 * the kernel only finds the initramfs through these.
+		 */
+		linux,initrd-start = <0 RAMDISK_ADDR>;
+		linux,initrd-end = <0 RAMDISK_END>;
+
+		/*
+		 * AUTO_REBOOT=1800 (was 40) deliberately widens the observation
+		 * window for the DSI panel bring-up: the static picture stays on
+		 * the panel long enough to pull dmesg before userspace is
+		 * reached.  With the watchdog armed the phone also reboots by
+		 * itself if the kernel hangs earlier.
+		 *
+		 * R158: "iommu.passthrough=0" is gone.  The kernel is built with
+		 * CONFIG_IOMMU_DEFAULT_DMA_STRICT, so a translating domain is
+		 * already the default for every device behind the M4U; the flag
+		 * only ever recorded round 156's discovery that the encoder needs
+		 * translation.  The encoder is now pinned to a DMA domain per
+		 * device in mtk_iommu_def_domain_type(), so it no longer depends
+		 * on a global command line switch.
+		 */
+		zimage64,cmdline-override = "console=tty0 console=ttyGS0 loglevel=7 keep_bootcon printk.time=0 panic=10 consoleblank=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused mtk_wdt.nowayout=1 AUTO_REBOOT=1800";
+
+		/* marker used by the shim payload diagnostic */
+		v168-marker = "V168-DTB-MARKER";
+
+		framebuffer: framebuffer@bf330000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0xbf330000 0 0xc90000>;
+			width = <720>;
+			height = <1280>;
+			stride = <2944>;
+			format = "a8r8g8b8";
+
+			/*
+			 * PORT(v168): keep the LK frame buffer described (so the memory
+			 * stays reserved) but do not let simpledrm register it as fb0.
+			 * Otherwise fbcon binds to that stale frame buffer instead of
+			 * mediatekdrmfb on the real NT35521 panel, and the screen never
+			 * shows any kernel text.  The DDP pipeline scans out the DRM
+			 * frame buffer (0xff400000), not this one.
+			 */
+			status = "disabled";
+		};
+	};
+
+	/* deliberately conservative: the first 1008 MiB only */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x3f000000>;
+	};
+};
+
+/* Secondary CPUs do not come up on this platform (firmware limitation). */
+/delete-node/ &cpu1;
+/delete-node/ &cpu2;
+/delete-node/ &cpu3;
+
+&pio {
+	status = "okay";
+};
+
+/* PMIC bus; the mt6328 regulators hang off it. */
+&pwrap {
+	status = "okay";
+};
+
+/*
+ * Battery monitor: the PMIC's AUXADC measures the pack voltage on BATSNS
+ * and the charger detect line sits in the PMIC's (otherwise unused) charger
+ * block.  Same driver shape as mobian/postmarketOS use for MTK PMICs.
+ */
+&mt6328 {
+	battery {
+		compatible = "mediatek,mt6328-battery";
+
+		/* ROUND 197: upstream battery model (see v168_battery below). */
+		monitored-battery = <&v168_battery>;
+	};
+};
+
+/*
+ * ROUND 197: battery model consumed by power_supply_get_battery_info().
+ * Vendor data: Q_MAX_POS_25 = 2300 mAh, 4.20 V CV, 3.40 V minimum,
+ * 250 mA termination (NCP1854 IEOC code 6).
+ */
+/ {
+	v168_battery: battery {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		charge-full-design-microamp-hours = <2300000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4350000>;
+		constant-charge-current-max-microamp = <1700000>;
+		constant-charge-voltage-max-microvolt = <4350000>;
+		charge-term-current-microamp = <100000>;
+	};
+};
+
+/* eMMC: 16 GB, 8 bit bus, HS400. */
+&mmc0 {
+	status = "okay";
+
+	vmmc-supply = <&mt6328_vemc33_reg>;
+	vqmmc-supply = <&mt6328_vio18_reg>;
+
+	bus-width = <8>;
+	max-frequency = <200000000>;
+	cap-mmc-highspeed;
+	mmc-ddr-1_8v;
+	mmc-hs200-1_8v;
+	mmc-hs400-1_8v;
+	non-removable;
+
+	mediatek,hs200-cmd-int-delay = <11>;
+	mediatek,hs400-cmd-int-delay = <6>;
+	mediatek,hs400-cmd-resp-sel-rising;
+	mediatek,hs400-ds-dly3 = <10>;
+	mediatek,latch-ck = <1>;
+};
+
+/*
+ * Round 92b: microSD over UHS-I --------------------------------------------------
+ *
+ * 4 bit, UHS-I (SDR12/25/50/104 + DDR50), 200 MHz.  The card's own supply
+ * stays at 3.0/3.3 V; only the I/O rail drops to 1.8 V, which is what makes
+ * UHS -- and with it mtk-sd's tuning pass -- possible.  Plain 3.3 V high speed
+ * is kept as a fallback for older cards.
+ *
+ * Rail order is board-specific: on this board VMCH is the card's VDD and VMC
+ * the I/O rail (measured on the running Android system), the opposite of the
+ * mt6735p-doogee-x5pro reference board.  Only VMC can select 1.8 V on MT6328.
+ *
+ * The 400 MHz parent is what makes 200 MHz a clean /2; with the default
+ * 200 MHz source mtk-sd takes its "no divisor" path and the bus wedges.
+ */
+&mmc1 {
+	status = "okay";
+
+	/* LDO_VMCH, 2.9/3.0/3.3 V -- the card's own supply */
+	vmmc-supply = <&mt6328_vmch_reg>;
+	/* LDO_VMC, 1.8/2.9/3.0/3.3 V -- the I/O rail that goes to 1.8 V for UHS */
+	vqmmc-supply = <&mt6328_vmc_reg>;
+
+	bus-width = <4>;
+
+	/*
+	 * Round 99b: never let the SD mux reprogram UNIVPLL.  Writing a rate into
+	 * CLK_TOP_MSDC30_1_SEL propagates to whichever PLL the mux selects, and
+	 * UNIVPLL is also the USB controller clock: R92 set it to 400 MHz for
+	 * SDR104 and USB device mode died (PHY fine, SOFCONN=1, U2PHYDTM1=0x3F2F,
+	 * high-speed negotiated, but the host never got the configuration
+	 * descriptor -> udc "default", Windows enumerated nothing).
+	 * Pin the mux to the dedicated MSDCPLL divider; it is shared with nothing.
+	 */
+	assigned-clocks = <&topckgen CLK_TOP_MSDC30_1_SEL>;
+	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D4>;
+	assigned-clock-rates = <200000000>;
+
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	sd-uhs-ddr50;
+
+	/*
+	 * Round 99c: the card-detect pad of this board never changes state --
+	 * measured gpio-5 == lo both with an empty slot and with a card inserted,
+	 * and the DT polarity is GPIO_ACTIVE_LOW, so cd-gpios reported "card
+	 * always present": an empty slot was still probed (cmd=5/55/1 timeouts)
+	 * and a real insertion was only noticed when a retry happened to succeed.
+	 * Poll instead (MMC_CAP_NEEDS_POLL); cd-gpios is dropped because
+	 * mmc_gpiod_request_cd() does not short-circuit on MMC_CAP_NEEDS_POLL.
+	 */
+	broken-cd;
+};
+
+
+
+/*
+ * Round 93: micro-B OTG ---------------------------------------------------------
+ *
+ * Stock mainline stack, no driver patches:
+ *   musb glue (drivers/usb/musb/mediatek.c) keeps dr_mode = "otg" while
+ *   CONFIG_USB_MUSB_DUAL_ROLE=y keeps both single-mode symbols unset, and it
+ *   registers a usb-role-switch; usb-conn-gpio (module) reads the ID pad and
+ *   flips the role, which makes the glue set/clear MUSB_DEVCTL.SESSION.
+ *
+ *   ID   GPIO0   vendor iddig_gpio = <0x00 0x01> => pin 0, mode 1 = IDDIG
+ *   VBUS GPIO83  vendor drvvbus_gpio = <0x53 0x02> => pin 83, mode 2 = USB_DRVVBUS
+ *
+ * Vendor-kernel ground truth (/sys/devices/virtual/misc/mtgpio/pin, adapter in):
+ *   pin  1 = 00000110 -> MODE 0 (GPIO), DIR in, IES on, DIN 0  => ID really low
+ *   pin 83 = 20001110 -> MODE 2 = PINMUX_GPIO83__FUNC_USB_DRVVBUS
+ * The 5 V switch is therefore driven by the controller's DRVVBUS output, so
+ * there is deliberately no regulator-fixed and no VBUS regulator here: a GPIO
+ * request on pin 83 would re-mux it to mode 0 and fight the hardware function.
+ * Without one, usb-conn-gpio derives vbus from the ID level, which yields
+ * DEVICE with no adapter and HOST with one, exactly as wanted.
+ *
+ * Layout copied from the mainline MTK boards (mt8365-evk "usb_pins",
+ * mt8390-genio-common.dtsi "usb_default_pins").
+ */
+&pio {
+	usb_otg_pins: usb-otg-pins {
+		id-pins {
+			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		vbus-pins {
+			pinmux = <PINMUX_GPIO83__FUNC_USB_DRVVBUS>;
+			output-high;
+		};
+	};
+};
+
+&usb2 {
+	status = "okay";
+	dr_mode = "otg";
+
+	/*
+	 * Round 98: usb-conn-gpio can only find the role switch through its
+	 * parent node (usb_role_switch_is_parent() requires this property);
+	 * without it every role decision the connector makes is dropped and the
+	 * musb glue is never told to switch modes.
+	 */
+	usb-role-switch;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&usb_otg_pins>;
+
+	usb_con: usb-connector {
+		compatible = "gpio-usb-b-connector", "usb-b-connector";
+		label = "micro-B";
+		type = "micro";
+		id-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
+		vbus-supply = <&ncp1854_otg>;
+	};
+};
+
+&usb2phy {
+	status = "okay";
+};
+
+/*
+ * Display ---------------------------------------------------------------
+ *
+ * History: during bring-up mmsys/disp_mutex were forced "disabled" here to
+ * keep the (built-in) mediatek-drm driver away from the framebuffer console
+ * that LK leaves behind -- with them on, DRM took the console over a few
+ * seconds into the boot and the panel showed noise.
+ *
+ * The port now wants the display chain to come up instead, so this section
+ * is enabled.  Two things are needed:
+ *
+ *  1. mt6735.dtsi's mmsys node had no power-domains property at all (unlike
+ *     mt8173.dtsi).  Every DDP/IP node below it declares
+ *     MT6735_POWER_DOMAIN_DIS, so with mmsys outside the domain the MM power
+ *     domain never got attached to the DSI/OVL/RDMA components.  That
+ *     missing property is fixed in mt6735.dtsi, not here.
+ *
+ *  2. Only the components mt6735_mtk_ddp_main[] walks -- OVL0 -> COLOR0 ->
+ *     DITHER0 -> RDMA0 -> DSI0 -- plus the DISP mutex are enabled.  wdma,
+ *     rdma1, dpi0, aal, gamma and ccorr stay disabled on purpose: they are
+ *     not in the main path and leaving them off keeps the changes small
+ *     enough to tell apart from real failures.
+ *
+ * The NT35521 panel now hangs directly off dsi0 and is cross-linked with
+ * dsi0_out below, so mtk_dsi_probe()'s devm_drm_of_get_bridge() finds it.
+ */
+
+/* Not disabled any more: mmsys must be available for any DDP node to work. */
+&mmsys {
+	status = "okay";
+};
+
+/* Mutex is required by mtk_drm_probe ("Failed to find disp-mutex node"). */
+&disp_mutex {
+	status = "okay";
+};
+
+/* DDP_CONF / overlay; iommus = <&m4u M4U_PORT_DISP_OVL0>. */
+&ovl {
+	status = "okay";
+};
+
+/* Colour adjustment, second block of the main path. */
+&color {
+	status = "okay";
+};
+
+/*
+ * Dither, followed by RDMA0 (framebuffer fetch) and DSI0 (the output).
+ * The NT35521 panel is wired into dsi0's dsi0_out endpoint below.
+ */
+&dither {
+	status = "okay";
+};
+
+&disp_rdma0 {
+	status = "okay";
+};
+
+&dsi {
+	status = "okay";
+
+	/*
+	 * PORT(v168): the NT35521 panel sits directly on dsi0.  Its driver lives
+	 * in drivers/gpu/drm/panel/panel-v168-nt35521.c; mtk_dsi_probe() finds it
+	 * through devm_drm_of_get_bridge(), which is why the endpoint must be
+	 * wired up here.  No reset/backlight GPIOs yet: the numbers are still
+	 * unknown and the bootloader has already initialised the panel.
+	 */
+	panel: panel@0 {
+		compatible = "v168,nt35521";
+		backlight = <&backlight>;
+		reg = <0>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+};
+
+&dsi0_out {
+	remote-endpoint = <&panel_in>;
+};
+
+/* ARM Mali-T720; panfrost is built as a module and takes mali-supply. */
+&gpu {
+	status = "okay";
+
+	mali-supply = <&mt6328_vcore1_reg>;
+};
+
+/*
+ * The DSI PHY the dsi0 node hangs off ("phys = <&mipi_tx>",
+ * phy-names = "dphy"); devm_phy_get() fails without it, so it is part of the
+ * chain even though the task listed the DDP blocks only.
+ */
+&mipi_tx {
+	status = "okay";
+};
+
+/*
+ * CONNSYS (MT6735 SoC WiFi/BT/GPS/FM combos) ----------------------------
+ *
+ * The ported MTK "gen2" connectivity stack (drivers/misc/mediatek/
+ * connectivity) looks these nodes up by compatible string:
+ *   - "mediatek,mt6735-consys": conn MCU + AP RGU + topckgen + SPM windows,
+ *     the four VCN LDOs and the conn2ap/BTIF interrupt.
+ *   - "mediatek,wifi": the WiFi HIF/MAC window and the WiFi interrupt.
+ *   - the reserved-memory area the firmware shares with the AP.
+ */
+
+/*
+ * CONNSYS firmware <-> AP shared memory (the "EMI" area).
+ *
+ * PORT: the vendor DT carries no "reg" here; LK reserves the 1 MiB region
+ * itself and the closed boot chain hands the base to the rest of the system.
+ * On the stock Android kernel the reservation shows up as a hole in
+ * /proc/iomem (and the node's size/alignment match it exactly):
+ *   ccci_md1 0x5c000000 + 0x03010000
+ *   consys   0x5fe00000 + 0x00100000   <-- must be reused verbatim
+ *   ccci_md3 0x5a000000 + 0x00b00000
+ * LK also programs the CONNSYS EMI MPU grant for exactly that range, so the
+ * AP has to place the shared buffers there: put them anywhere else and the
+ * CONN MCU cannot read them and asserts during power-on.  The mainline dtsi
+ * default (0x7f800000) is unusable - our first bring-up DT declared only
+ * 1008 MiB, so it is not even backed by DRAM.
+ */
+
+&consys_mem {
+	compatible = "mediatek,consys-reserve-memory";
+	reg = <0 0x5fe00000 0 0x100000>;
+};
+
+/ {
+	consys@18070000 {
+		compatible = "mediatek,mt6735-consys";
+		reg = <0 0x18070000 0 0x200>,	/* conn MCU config */
+		      <0 0x10212000 0 0x100>,	/* AP RGU (CPU SW reset) */
+		      <0 0x10000000 0 0x2000>,	/* topckgen (EMI mapping) */
+		      <0 0x10006000 0 0x1000>;	/* SPM (PWRON_CONFG_EN) */
+		interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,	/* conn2ap btif wakeup */
+			     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;	/* conn watchdog */
+		/*
+		 * The vendor node lists clocks = <&scpsys 3>, <&infrasys 11>
+		 * ("conn", "bus").  Mainline has no scpsys clock provider; its
+		 * CONN power domain plays the role of vendor scpsys clock 3 (the
+		 * SCP_SYS CONN gate), so attach it through genpd instead.
+		 */
+		clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>;
+		clock-names = "bus";
+		power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
+		/* PORT: mainline replacement for the BSP pmic_wrap API */
+		mediatek,pwrap-regmap = <&pwrap>;
+		vcn18-supply = <&mt6328_vcn18_reg>;
+		vcn28-supply = <&mt6328_vcn28_reg>;
+		vcn33_bt-supply = <&mt6328_vcn33_bt_reg>;
+		vcn33_wifi-supply = <&mt6328_vcn33_wifi_reg>;
+		/*
+		 * Round 87: the GPS/FM external-LNA enable pin.  The vendor WMT
+		 * GPS power-on drives PIN_GPS_LNA high (stock DT: pins=<0x3d00>,
+		 * GPIO61) through these three named states; without them the port
+		 * skips the step and the receiver sees no satellites.
+		 */
+		pinctrl-names = "gps_lna_state_init", "gps_lna_state_oh",
+		                "gps_lna_state_ol";
+		pinctrl-0 = <&gps_lna_pins_init>;
+		pinctrl-1 = <&gps_lna_pins_oh>;
+		pinctrl-2 = <&gps_lna_pins_ol>;
+		status = "okay";
+	};
+
+	wifi@180f0000 {
+		compatible = "mediatek,wifi";
+		reg = <0 0x180f0000 0 0x5c>;
+		interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;	/* WiFi HIF/eint */
+		status = "okay";
+	};
+
+	/*
+	 * PORT(v168): the GNSS receiver inside CONNSYS.  The driver
+	 * (drivers/gnss/mtk-connsys.c) binds here, powers the block on through
+	 * the MTK WMT service layer and exposes the firmware's byte stream as
+	 * /dev/gnss0.  MTK's own mnld reaches that same channel through
+	 * /dev/stpgps, which can be a symlink to it.
+	 */
+	gnss {
+		compatible = "mediatek,mt6735-gnss";
+		status = "okay";
+	};
+
+	/*
+	 * BTIF / APDMA: the transport the MT6735 CONNSYS stack actually uses
+	 * (STP over BTIF, not SDIO).  The mainline mt6735.dtsi has no btif node
+	 * at all, so the vendor BTIF driver never probed and
+	 * drivers/misc/mediatek/btif crashed with a NULL device the moment the
+	 * WMT core opened STP (hal_btif_hw_init).  Register/IRQ/clock values are
+	 * taken from the stock V168 device tree.
+	 */
+	btif@1100c000 {
+		compatible = "mediatek,mt6735-btif";
+		reg = <0 0x1100c000 0 0x1000>;
+		interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
+		clock-names = "main", "apdmac";
+		status = "okay";
+	};
+
+	btif_tx@11000880 {
+		compatible = "mediatek,btif_tx";
+		reg = <0 0x11000880 0 0x80>;
+		interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	btif_rx@11000900 {
+		compatible = "mediatek,btif_rx";
+		reg = <0 0x11000900 0 0x80>;
+		interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_LOW>;
+	};
+};
+
+/*
+ * Crash log capture (pstore/ramoops).
+ *
+ * The SoC reserves 0x43f10000..0x43feffff for ramoops and the vendor kernel
+ * uses it for console + pmsg.  With our own DT the region was unused, so a
+ * panic left no trace at all; wiring it up here means the next failed boot can
+ * be read back from Android's /sys/fs/pstore/console-ramoops.
+ * Sizes match what the vendor firmware uses: 64K console, 64K pmsg, 128K
+ * dmesg records (total 0x40000 <= 0xe0000).
+ */
+/ {
+	reserved-memory {
+		ramoops@43f10000 {
+			compatible = "ramoops";
+			reg = <0 0x43f10000 0 0xe0000>;
+			console-size = <0x10000>;
+			pmsg-size = <0x10000>;
+			record-size = <0x20000>;
+		};
+
+		/*
+		 * CMA.  The default is CONFIG_CMA_SIZE_MBYTES = 32 MB, and the
+		 * display takes most of it, so a 1080p decoder never had room for
+		 * both its DPB slots and the client's capture buffers: REQBUFS on
+		 * 1920x1088 came back -ENOMEM and P frames silently degraded.
+		 *
+		 * 96 MB leaves ~780 MB of the 886 MB usable RAM to the buddy
+		 * allocator and comfortably holds a four-slot 1080p DPB
+		 * (12.5 MB) plus two 1080p capture buffers (6.3 MB) next to the
+		 * display's share.
+		 *
+		 * This node replaces the CONFIG_CMA_SIZE_MBYTES default area:
+		 * "linux,cma-default" makes it the one that dma_alloc_coherent()
+		 * falls back to for devices without an IOMMU.
+		 */
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0 0x6000000>;	/* 96 MiB */
+			linux,cma-default;
+		};
+	};
+};
+
+/*
+ * CPU DVFS ---------------------------------------------------------------
+ *
+ * MT6735 takes the CPU clock from ARMPLL through a mux in INFRA_AO and
+ * powers the cluster from the MT6328 BUCK_VPROC rail.  The source selector
+ * sits in INFRA_AO + 0x00 bits [3:2]: 0 stops the CPU clock, 1 is ARMPLL and
+ * 2 is MAINPLL.  mediatek-cpufreq re-parents the cluster to MAINPLL while it
+ * reprograms ARMPLL, which is why the mux has to exist as a clock at all
+ * (clk-mt6735-cpumux.c, reached through the cpu_clock node below, which is
+ * also where MAINPLL is declared as the "intermediate" clock of cpu0).
+ *
+ * The OPP values are the vendor's PTP-nominal frequency/voltage pairs for
+ * the MT6735 family.  Voltages matter: the topmost OPP needs 1.25 V, which
+ * is exactly what the vendor raises VPROC to before touching the PLL.
+ */
+&{/} {
+	cpu_clock: cpu-clock {
+		compatible = "mediatek,mt6735-cpu-clock";
+		mediatek,infracfg = <&infracfg>;
+		mediatek,apmixedsys = <&apmixedsys>;
+		clocks = <&apmixedsys CLK_APMIXED_ARMPLL>,
+			 <&apmixedsys CLK_APMIXED_MAINPLL>;
+		clock-names = "armpll", "mainpll";
+		#clock-cells = <0>;
+	};
+};
+
+&{/cpus} {
+	cpu_opp_table: opp-table {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-1443000000 {
+			opp-hz = /bits/ 64 <1443000000>;
+			opp-microvolt = <1250000>;
+		};
+
+		opp-1300000000 {
+			opp-hz = /bits/ 64 <1300000000>;
+			opp-microvolt = <1231250>;
+		};
+
+		opp-1170000000 {
+			opp-hz = /bits/ 64 <1170000000>;
+			opp-microvolt = <1206250>;
+		};
+
+		opp-1040000000 {
+			opp-hz = /bits/ 64 <1040000000>;
+			opp-microvolt = <1150000>;
+		};
+
+		opp-819000000 {
+			opp-hz = /bits/ 64 <819000000>;
+			opp-microvolt = <1100000>;
+		};
+
+		opp-598000000 {
+			opp-hz = /bits/ 64 <598000000>;
+			opp-microvolt = <1050000>;
+		};
+
+		opp-442000000 {
+			opp-hz = /bits/ 64 <442000000>;
+			opp-microvolt = <1000000>;
+		};
+
+		opp-299000000 {
+			opp-hz = /bits/ 64 <299000000>;
+			opp-microvolt = <950000>;
+		};
+	};
+};
+
+&cpu0 {
+	clocks = <&cpu_clock>,
+		 <&apmixedsys CLK_APMIXED_MAINPLL>;
+	clock-names = "cpu", "intermediate";
+	operating-points-v2 = <&cpu_opp_table>;
+	proc-supply = <&mt6328_vproc_reg>;
+	/*
+	 * PORT(v168) ROUND 35: cpufreq cooling device for the passive trip
+	 * below.  MTK cpufreq advertises CPUFREQ_IS_COOLING_DEV, so the
+	 * cpufreq core registers the cooling device itself
+	 * (drivers/cpufreq/cpufreq.c: cpufreq_online() ->
+	 * of_cpufreq_cooling_register()).
+	 */
+	#cooling-cells = <2>;
+};
+
+/*
+ * I2C1 -------------------------------------------------------------------
+ *
+ * The board hangs the touch panel (0x5d), the LCD bias (0x3e) and the
+ * external charger (0x36) on I2C1.  Only the charger is driven here; the
+ * SoC's own I2C controllers are enabled by mt6735.dtsi but left disabled
+ * until a board enables them.
+ *
+ * The vendor device tree calls the charger "mediatek,swithing_charger"; the
+ * silicon is an ON Semiconductor NCP1854 (the vendor kernel's Android log
+ * says "ChargerHwInit_ncp1854", and its node sits at the same 7-bit address).
+ */
+&i2c1 {
+	status = "okay";
+
+	charger@36 {
+		compatible = "onnn,ncp1854";
+		reg = <0x36>;
+
+		/*
+		 * ROUND 200/204: values measured on this phone running Android
+		 * 6.0 with the original 5 V/2 A charger (docs/39 sections 8-9):
+		 *
+		 *   CV                4.345-4.348 V while the pack took no
+		 *                     current -> 4.35 V (NCP1854 25 mV step 42)
+		 *   CC recharge       +1733 mA -> 1700 mA (100 mA step, ICHG=13)
+		 *   full current      100 mA held 60 s -> vendor BAT_BatteryFullAction
+		 *   recharge          triggered at 4.239 V -> keep 4.22 V
+		 *   DCP input         the charger delivered ~1.7 A, so budget 1.8 A
+		 *
+		 * The chip has no BC1.2 detector: the port type still comes from
+		 * whether a USB host addressed us (SDP 500 mA / DCP 1.8 A).
+		 */
+		constant-charge-voltage-max-microvolt = <4350000>;
+		constant-charge-current-max-microamp = <1700000>;
+		recharge-voltage-microvolt = <4220000>;
+		input-current-limit-sdp-microamp = <500000>;
+		input-current-limit-cdp-microamp = <1000000>;
+		input-current-limit-dcp-microamp = <1800000>;
+		min-charge-temperature-celsius = <0>;
+		max-charge-temperature-celsius = <50>;
+
+		/*
+		 * Reverse boost for OTG host mode (CTRL1.OTG_EN).  Registered by
+		 * ncp1854_charger as regulator "ncp1854_otg" and enabled by
+		 * usb-conn-gpio through vbus-supply while the port is a host.
+		 */
+		ncp1854_otg: otg {
+			regulator-name = "usb_otg_vbus";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+		};
+	};
+};
+
+/*
+ * PORT(v168): the two audio back ends.
+ *
+ * I2S2 (11009000) carries the TFA9890 loudspeaker amplifier at 0x34.  Its
+ * vddd is the PMIC's AUD28 rail; without that rail the part does not
+ * acknowledge I2C at all (same failure mode as the touch panel on VGP1,
+ * see the note above &i2c1).
+ */
+&i2c2 {
+	status = "okay";
+
+	tfa9890: audio-codec@34 {
+		compatible = "nxp,tfa9890";
+		reg = <0x34>;
+
+		#sound-dai-cells = <0>;
+
+		vddd-supply = <&mt6328_vaud28_reg>;
+	};
+
+
+	/*
+	 * PORT(v168): Sensortek STK3311 variant, ambient light + proximity.
+	 *
+	 * The part sits on the same controller as the TFA9890 (i2c2 / 0x11009000)
+	 * at 0x48; its INT line is GPIO3, active low, and the vendor's own driver
+	 * runs proximity on that interrupt (light is polled) -- hence
+	 * "proximity-near-level", the same 1700 the vendor cust_alsps@0 used.
+	 */
+	light-sensor@48 {
+		compatible = "sensortek,stk3311";
+		reg = <0x48>;
+
+		interrupt-parent = <&pio>;
+		interrupts = <3 IRQ_TYPE_LEVEL_LOW>;
+
+		proximity-near-level = <1700>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&alsps_pins>;
+
+		status = "okay";
+	};
+
+	/*
+	 * PORT(v168): mCube MC3xxx accelerometer (the vendor driver registers as
+	 * "MC3XXX"; Android's hwm_info prints chip MC3XXX at i2c 0x4c).
+	 * Polled IIO, no interrupt line, always-on supply.
+	 */
+	accelerometer@4c {
+		compatible = "mcube,mc3xxx";
+		reg = <0x4c>;
+
+		status = "okay";
+	};
+};
+
+/*
+ * PORT(v168): the MT6735 + MT6328 + TFA9890 sound card.
+ *
+ * The front ends are the AFE memory interfaces (DL1..DL3 / UL1..UL3), the
+ * back ends are the PMIC codec over MTKAIF (earpiece, headphone, lineout)
+ * and the TFA9890 over I2S (loudspeaker).  Which front end reaches which
+ * back end is a DAPM path inside the AFE, i.e. it is userspace (UCM) that
+ * switches outputs, not this node.
+ *
+ * The card name comes from "model" and has to stay in sync with the UCM
+ * directory name in alsa-ucm-conf.
+ */
+/ {
+	sound: sound {
+		compatible = "mediatek,mt6735-mt6328";
+
+		mediatek,platform = <&afe>;
+		mediatek,audio-codec = <&mt6328_snd>;
+		mediatek,audio-codec-amplifier = <&tfa9890>;
+
+		model = "mt6735-mt6328";
+
+		status = "okay";
+	};
+};
+
+/*
+ * PORT(v168): the NT35521 backlight is driven by the SoC DISP_PWM block, so the
+ * generic pwm-backlight driver is wired to it here and the panel node above
+ * points at this node with "backlight = <&backlight>".  50000 ns (20 kHz) is a
+ * safe LED backlight period; the brightness table is linear and the default
+ * level (index 9 = 128/255, ~50%) is "clearly visible but not blinding" for a
+ * first bring-up test.
+ */
+&disp_pwm {
+	status = "okay";
+};
+
+/ {
+	backlight: backlight {
+	compatible = "pwm-backlight";
+	pwms = <&disp_pwm 0 50000>;
+
+	brightness-levels = <0 1 2 4 8 16 32 64 96 128 160 192 224 255>;
+	default-brightness-level = <9>;
+
+	status = "okay";
+};
+};
+
+/*
+ * PORT(v168): Goodix GT9xx capacitive touchscreen.
+ *
+ * The vendor device tree describes it as "cap_touch@5d" on I2C1 and gives no
+ * IC name; the vendor Android kernel binary names the driver it used
+ * (drivers/input/touchscreen/mediatek/GT9XX_hotknot_scp) and mentions
+ * "GT917S firmware", which mainline handles with goodix.c ("goodix,gt917s").
+ *
+ * Wiring taken from the vendor tree (mt6735-touch node + cap_touch@5d):
+ *   bus/addr : I2C1 (11008000) 0x5d
+ *   INT      : GPIO10  (vendor pinctrl state eint@0 pins=<0xa00> = EINT10)
+ *   RST      : GPIO62  (vendor pinctrl states rstoutput0/1 pins=<0x3e00>)
+ *   supply   : VGP1    (vendor "vtouch-supply = <&ldo_vgp1>")
+ *   panel    : 720x1280, 5 fingers, 3 virtual keys
+ *
+ * The Goodix slave address is latched at reset from the INT pin level, so
+ * irq-gpios must be present: goodix.c drives INT low during reset for 0x5d
+ * (its comment: "HIGH: 0x28/0x29, LOW: 0xBA/0xBB").  VGP1 has no other
+ * consumer in this tree and the part does not even acknowledge I2C until it
+ * is powered (i2cdetect showed no 0x5d before this change), so the touch
+ * driver owns the rail through AVDD28-supply.
+ */
+&i2c1 {
+	touchscreen@5d {
+		compatible = "goodix,gt917s";
+		reg = <0x5d>;
+
+		interrupt-parent = <&pio>;
+		interrupts = <10 IRQ_TYPE_LEVEL_LOW>;
+		irq-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&pio 62 GPIO_ACTIVE_HIGH>;
+
+		AVDD28-supply = <&mt6328_vgp1_reg>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_pins>;
+
+		touchscreen-size-x = <720>;
+		touchscreen-size-y = <1280>;
+
+		status = "okay";
+	};
+};
+
+/*
+ * Idle state for the two touch pins: INT as an input that the pinctrl driver
+ * flips to EINT mode when the interrupt is requested, RST held high (out of
+ * reset) in case the driver is not loaded.
+ */
+&pio {
+	touch_pins: touch-pins {
+		touch-int-pin {
+			pinmux = <PINMUX_GPIO10__FUNC_GPIO10>;
+			bias-pull-up;
+		};
+
+		touch-rst-pin {
+			pinmux = <PINMUX_GPIO62__FUNC_GPIO62>;
+			output-high;
+		};
+	};
+};
+
+/*
+ * PORT(v168): audio pad groups.
+ *
+ * AUD (143-145, function 1) is the MTKAIF link to the PMIC codec: clock out
+ * on 143, data out on 145 (and the unused data in on 144).  This is the mux
+ * the verified Earpiece/Headphone recipes used.
+ *
+ * I2S: GPI78/79/80 in mode 3 (I2S3_DO/LRCK/BCK) plus GPI9 as MCK.  Android
+ * leaves those pads in exactly this group, and it is the group that was
+ * verified to drive the TFA9890 (docs/23 §12.5).  Mode 4 on the same pads is
+ * what mainline's pin functions call I2S1 - a different instance of the AFE,
+ * do not mix the two up.
+ */
+&pio {
+	aud_pins_default: aud-pins {
+		aud-clk-pin {
+			pinmux = <PINMUX_GPIO143__FUNC_AUD_CLK_MOSI>;
+		};
+
+		aud-dat-in-pin {
+			pinmux = <PINMUX_GPIO144__FUNC_AUD_DAT_MISO>;
+		};
+
+		aud-dat-out-pin {
+			pinmux = <PINMUX_GPIO145__FUNC_AUD_DAT_MOSI>;
+		};
+	};
+
+	i2s_pins_default: i2s-pins {
+		i2s-data-pins {
+			pinmux = <PINMUX_GPIO78__FUNC_I2S3_DO>,
+				 <PINMUX_GPIO79__FUNC_I2S3_LRCK>,
+				 <PINMUX_GPIO80__FUNC_I2S3_BCK>;
+		};
+
+		i2s-mck-pin {
+			pinmux = <PINMUX_GPIO9__FUNC_I2S3_MCK>;
+		};
+	};
+};
+
+&afe {
+	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&aud_pins_default>, <&i2s_pins_default>;
+};
+
+/*
+ * PORT(v168): MT6328 PMIC keys (power / home).
+ *
+ * The node itself lives in mt6328.dtsi (compatible "mediatek,mt6328-keys", with
+ * the power and home children and their IRQ resources supplied by
+ * mt6397-core.c), it is just disabled there; CONFIG_KEYBOARD_MTK_PMIC is
+ * already =y so enabling the node is all that is needed.
+ *
+ * Safety first (docs/09: the power-key long-press hardware reset must keep
+ * working).  LK/Android leave TOP_RST_MISC (0x02a0) = 0x1205, i.e.
+ *   bits [9:8] "DU"  = 2   (long-press duration)
+ *   bit 6 PWRKEY_RST = 0
+ *   bit 5 HOMEKEY_RST= 0
+ * and mtk-pmic-keys writes exactly this register from DT:
+ *   mask  = DU_MASK | PWRKEY_RST | HOMEKEY_RST
+ *   value = power-off-time-sec << 8 | (long-press-mode >= LP_ONEKEY ? PWRKEY_RST : 0)
+ * so "power-off-time-sec = <2>" preserves the vendor's long-press duration and
+ * "mediatek,long-press-mode = <1>" (already in mt6328.dtsi, LP_ONEKEY) enables
+ * the power-key reset.  Expected: TOP_RST_MISC 0x1205 -> 0x1245.
+ * Verified after flashing by reading the register back and by holding the key.
+ */
+&mt6328_keys {
+	/*
+	 * PORT(v168): STEP 2 of the key bring-up - device present, driver absent.
+	 *
+	 * k71/k72 both hung the machine in early userspace when mtk-pmic-keys was
+	 * built into the kernel:
+	 *   k71  home node present + long-press-mode <1>
+	 *   k72  home node deleted + long-press-mode <0>
+	 * That rules out both "the unwired home key floats and storms its IRQ" and
+	 * "writing TOP_RST_MISC breaks something".  So this image keeps the exact
+	 * k72 configuration (power key only, no reset-register change) but builds
+	 * the driver as a module (CONFIG_KEYBOARD_MTK_PMIC=m), which means the
+	 * machine comes up with the key device present and nothing bound to it -
+	 * a hang can no longer happen at boot time and can be provoked on purpose:
+	 *
+	 *   echo "file drivers/mfd/mt6397-irq.c +p" > \
+	 *        /sys/kernel/debug/dynamic_debug/control
+	 *   dmesg -w &
+	 *   insmod /lib/modules/7.0.10/mtk-pmic-keys.ko dyndbg=+p
+	 *
+	 * The crash trail (docs/16) is running as the safety net:
+	 *   adb shell su -c "cat /data/v168-trail-debian.txt"       (this boot)
+	 *   adb shell su -c "cat /data/v168-trail-debian-prev.txt"  (the hung boot)
+	 *   adb shell su -c "cat /data/v168-trail-initramfs.txt"
+	 *
+	 * Register facts: vendor/LK TOP_RST_MISC (0x02a0) = 0x1205 (DU[9:8] = 2,
+	 * PWRKEY_RST bit6 = 0, HOMEKEY_RST bit5 = 0) and mtk-pmic-keys writes
+	 * mask = DU_MASK | PWRKEY_RST | HOMEKEY_RST with value =
+	 * power-off-time-sec << 8 | (long-press-mode >= LP_ONEKEY ? PWRKEY_RST :
+	 * 0), so long-press-mode = <0> here means the write is a no-op
+	 * (0x1205 in, 0x1205 out).  Once the IRQ path is understood, flip it to
+	 * <1> (expect 0x1245) and verify a 10-15 s hold still resets the phone.
+	 */
+	power-off-time-sec = <2>;
+	mediatek,long-press-mode = <0>;
+	status = "okay";
+
+	/*
+	 * PORT(v168): STEP 3 - the left-side physical key.
+	 *
+	 * The body has one key on the left; power and the volume rocker are on the
+	 * right.  The vendor KPD table only ever registers two keys (the volume
+	 * pair), so the left key is almost certainly this MT6328 FCHRKEY input -
+	 * i.e. the "home" node that steps 1 and 2 had to drop while the PMIC IRQ
+	 * path was still suspect.
+	 *
+	 * It is enabled again now, because all three of those fears are gone:
+	 * mt6397-irq.c has full MT6328 support (the third INT_CON/INT_STATUS
+	 * register pair), the mtk-pmic-keys driver works (power key verified end
+	 * to end), and the crash trail from docs/16 records the machine state if
+	 * an unwired input ever does misbehave.
+	 *
+	 * Round 33: what the "home" child really is on this board.
+	 *
+	 * The vendor keypad table never names the volume-up switch, and two
+	 * independent on-hardware press rounds (journal timestamps plus the
+	 * driver's dyndbg output) agree on why: the *upper* volume rocker is wired
+	 * to the MT6328 FCHRKEY input.  With the stock <KEY_HOME> it reported
+	 * KEY_HOME - which is exactly why the upper volume key looked dead (nothing
+	 * consumes KEY_HOME) while the left-hand side key, which really is the
+	 * keypad's hw index 1, reported KEY_VOLUMEUP.  Android ships the same swap
+	 * as a keylayout remap (key 102 -> VOLUME_UP).
+	 *
+	 *   left side key -> mtk-kpd-mt6735 hw index 1 -> KEY_HOME  (keypad node)
+	 *   upper volume  -> mtk-pmic-keys FCHRKEY       -> KEY_VOLUMEUP (here)
+	 *   lower volume  -> mtk-kpd-mt6735 hw index 0   -> KEY_VOLUMEDOWN
+	 *
+	 * v168-keyd consumes exactly these three codes (docs/17).
+	 */
+	home {
+		linux,keycodes = <KEY_VOLUMEUP>;
+	};
+};
+
+/*
+ * PORT(v168): volume keys are NOT PMIC keys - they hang off the legacy MediaTek
+ * keypad controller at 0x10003000 (GIC SPI 164, falling edge), which upstream
+ * never merged a driver for: only the newer 32-bit mt6779-keypad exists, and it
+ * decodes this 16-bit register block wrongly.  v168 therefore carries
+ * drivers/input/keyboard/mtk-kpd-mt6735.c.
+ *
+ * mediatek,kpd-hw-init-map is the vendor table itself: index = MEM*16 + bit,
+ * value = Linux keycode.  The vendor DTS fills exactly two indices, 0x72
+ * (hw 0) and 0x58 (hw 1), and round 33 established on hardware what they
+ * are: hw 0 is the *lower* volume switch and hw 1 is the left-hand side key.
+ * The *upper* volume switch is not in the keypad matrix at all - it is the
+ * MT6328 FCHRKEY input, remapped to KEY_VOLUMEUP in &mt6328_keys below.
+ *
+ * Whichever index a switch moves is read straight off
+ * /sys/kernel/debug/mtk-kpd-mt6735/state while it is held down, and with
+ * dynamic debug on the driver prints "hw index N -> keycode M" per edge.
+ *
+ * No pinctrl node: the keypad pins (GPIO81-86, KPROW0-2/KPCOL0-2) are muxed by
+ * the bootloader and the controller is left enabled by it, which is why the
+ * driver only ever writes the debounce value.
+ */
+/ {
+	keypad@10003000 {
+		compatible = "mediatek,mt6735-keypad";
+		reg = <0 0x10003000 0 0x1000>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_EDGE_FALLING>;
+		clocks = <&infracfg CLK_INFRA_KP>;
+		clock-names = "kpd";
+		mediatek,kpd-key-debounce = <1024>;
+		mediatek,kpd-hw-map-num = <72>;
+		mediatek,kpd-hw-init-map =
+			<114 102 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+			 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+			 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+			 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+			 0 0 0 0 0 0 0 0>;
+		status = "okay";
+	};
+};
+
+/*
+ * PORT(v168) ROUND 34: SoC thermal monitoring.
+ *
+ * This SoC has the MediaTek thermal controller at 0x1100b000 with the same V1
+ * register layout as MT8173/MT2701 (ADCPNP0-2 @0x48/0x4c/0x50, ADCPNP3 @0xb4,
+ * MSR0-2 @0x90/0x94/0x98, MSR3 @0xb8, PTPCORESEL @0x400, AUXADC channel 11).
+ * The vendor tree describes the very same block as therm_ctrl@1100b000, next
+ * to the same AUXADC at 0x11001000 and APMIXEDSYS at 0x10209000 that the
+ * mainline driver wants as phandles.
+ *
+ * This round is MONITORING ONLY: no trip with an action and no cooling maps,
+ * because the temperature is uncalibrated on this board (no nvmem
+ * "calibration-data" cell) and its absolute value has to be compared with the
+ * stock Android thermal zones *before* anything is allowed to throttle the
+ * CPU.  Both trips below are "hot", i.e. notify-only.
+ *
+ *   cat /sys/class/thermal/thermal_zone0/type
+ *   cat /sys/class/thermal/thermal_zone0/temp
+ */
+/ {
+	auxadc: adc@11001000 {
+		compatible = "mediatek,mt6735-auxadc";
+		reg = <0 0x11001000 0 0x1000>;
+		#io-channel-cells = <1>;
+	};
+
+	thermal: thermal@1100b000 {
+		compatible = "mediatek,mt6735-thermal";
+		reg = <0 0x1100b000 0 0x1000>;
+		interrupts = <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&pericfg CLK_PERI_THERM>, <&pericfg CLK_PERI_AUXADC>;
+		clock-names = "therm", "auxadc";
+		resets = <&pericfg MT6735_PERI_RST0_THERM>;
+		reset-names = "therm";
+		mediatek,auxadc = <&auxadc>;
+		mediatek,apmixedsys = <&apmixedsys>;
+
+		/*
+		 * PORT(v168) ROUND 34: this board has no nvmem calibration cell and
+		 * its efuse words read back as zero, but the stock firmware prints
+		 * its own calibration through /proc/driver/thermal/tzcpu_read_temperature:
+		 *
+		 *   g_adc_ge_t=476  g_degc_cali=60  g_o_slope=0
+		 *   g_o_vtsmcu1=163  g_o_vtsmcu2=162  g_o_vtsmcu3=158
+		 *
+		 * Layout: <adc_ge degc_cali o_slope vts_sensor0 vts_sensor1 vts_sensor2>
+		 * With the driver's own defaults (512/40/260) the absolute value comes
+		 * out several degrees off; these are the vendor's numbers, verified
+		 * against the vendor's zones in docs/18.
+		 */
+		mediatek,thermal-calibration = <476 60 0 163 162 158>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermal-zones {
+		cpu_thermal: cpu-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <1000>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				/*
+				 * PORT(v168) ROUND 35: the stock policy starts stepping
+				 * the CPU frequency down at 65 C (mtktscpu trip table
+				 * 65/70/75/80/85/90/95/100/110/120).  This zone starts
+				 * a little higher because the absolute calibration still
+				 * carries a few degrees of uncertainty (docs/18/19).
+				 */
+				cpu_alert70: cpu-alert70 {
+					temperature = <70000>;
+					hysteresis = <3000>;
+					type = "passive";
+				};
+
+				cpu_alert110: cpu-alert110 {
+					temperature = <110000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_alert70>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * Idle state for the light/proximity INT line.  The vendor state
+ * (alspspincfg/pins_cmd_dat) is pin 3 as GPIO with no bias and slew-rate 0;
+ * mtk-eint flips it to interrupt mode when the driver requests the IRQ, the
+ * same way the touch panel's INT pin is handled above.
+ */
+&pio {
+	alsps_pins: alsps-pins {
+		alsps-int-pin {
+			pinmux = <PINMUX_GPIO3__FUNC_GPIO3>;
+			bias-disable;
+		};
+	};
+};
+
+/*
+ * Round 87: GPS external-LNA enable (GPIO61).
+ *
+ * Values copied from the stock device tree (gpslna@0/1/2, pins = <0x3d00>):
+ *   init (PIN_STA_INIT, at CONNSYS power-on) : output-low,  bias-disable
+ *   oh   (PIN_STA_OUT_H, GPS powered)        : output-high
+ *   ol   (PIN_STA_OUT_L)                     : output-low
+ * The vendor's slew-rate 0/1 difference is left at the default.
+ */
+&pio {
+	gps_lna_pins_init: gps-lna-init {
+		gps-lna-pins {
+			pinmux = <PINMUX_GPIO61__FUNC_GPIO61>;
+			bias-disable;
+			output-low;
+		};
+	};
+
+	gps_lna_pins_oh: gps-lna-oh {
+		gps-lna-pins {
+			pinmux = <PINMUX_GPIO61__FUNC_GPIO61>;
+			output-high;
+		};
+	};
+
+	gps_lna_pins_ol: gps-lna-ol {
+		gps-lna-pins {
+			pinmux = <PINMUX_GPIO61__FUNC_GPIO61>;
+			output-low;
+		};
+	};
+};
+
+/*
+ * Round 100: hardware video codec (VDEC / VENC) ----------------------------------
+ *
+ * These blocks are NOT driven by a VPU/SCP firmware on MT6735 (see
+ * drivers/media/platform/mediatek/mtk-vcodec-mt6735.c); the mainline mtk-vcodec
+ * driver only supports the firmware-orchestrated MT8173/MT8183 class and its
+ * Kconfig depends on VIDEO_MEDIATEK_VPU || MTK_SCP, so a separate register-level
+ * driver is used here.
+ *
+ * Addresses / IRQs are taken from the vendor device tree (mt6753.dtsi) and the
+ * vendor driver: VDEC 0x16020000 (region 0x29000 from 0x16000000), VENC
+ * 0x17002000 (+0x05c irq status, +0x060 ack), IRQ SPI 179 / 180, level low.
+ */
+&{/soc} {
+	vdec: vdec@16000000 {
+		/*
+		 * R148: upstream naming.  "mediatek,mt6735-vdec" is ours only; the
+		 * mainline MediaTek VPU binding uses mtk-vdec-* for a different
+		 * block, so the driver and the node move to mt6737-vdec (this board
+		 * is an MT6737T).  The old string stays as the second entry so an
+		 * older DTB and the driver keep working together.
+		 */
+		compatible = "mediatek,mt6737-vdec", "mediatek,mt6735-vdec";
+		reg = <0 0x16020000 0 0x9000>;
+		interrupts = <GIC_SPI 179 IRQ_TYPE_LEVEL_LOW>;
+
+		clocks = <&vdecsys CLK_VDEC_VDEC>,
+			 <&vdecsys CLK_VDEC_SMI_LARB1>;
+		clock-names = "vdec", "larb";
+		power-domains = <&spm MT6735_POWER_DOMAIN_VDE>;
+
+		mediatek,larb = <&smi_larb1>;
+		iommus = <&m4u M4U_PORT_HW_VDEC_MC_EXT>,
+			 <&m4u M4U_PORT_HW_VDEC_PP_EXT>,
+			 <&m4u M4U_PORT_HW_VDEC_AVC_MV_EXT>,
+			 <&m4u M4U_PORT_HW_VDEC_PRED_RD_EXT>,
+			 <&m4u M4U_PORT_HW_VDEC_PRED_WR_EXT>,
+			 <&m4u M4U_PORT_HW_VDEC_VLD_EXT>;
+		status = "okay";
+	};
+
+	/*
+	 * R150: the encoder gets its own driver (mtk-venc-mt673x), so the node
+	 * moves off the decoder's compatible and gains the SMI larb gate.
+	 * "mediatek,mt6737-venc" is ours only; the mainline MediaTek VPU driver
+	 * family matches mtk-venc-* on a completely different block.
+	 */
+	venc: venc@17002000 {
+		compatible = "mediatek,mt6737-venc";
+		reg = <0 0x17002000 0 0x4000>;
+		interrupts = <GIC_SPI 180 IRQ_TYPE_LEVEL_LOW>;
+
+		clocks = <&vencsys CLK_VENC_VENC>,
+			 <&vencsys CLK_VENC_SMI_LARB3>;
+		clock-names = "venc", "larb";
+		power-domains = <&spm MT6735_POWER_DOMAIN_VEN>;
+
+		mediatek,larb = <&smi_larb3>;
+		/*
+		 * R153: the iommus list was temporarily removed to test whether larb3's
+		 * ports are translated.  Result: identical behaviour with and without
+		 * the mapping (engine reports the SPS length, writes no bytes), so the
+		 * IOMMU is not the problem and the standard mainline mapping stays.
+		 */
+		iommus = <&m4u M4U_PORT_VENC_RCPU>,
+			 <&m4u M4U_PORT_VENC_REC>,
+			 <&m4u M4U_PORT_VENC_BSDMA>,
+			 <&m4u M4U_PORT_VENC_SV_COMV>,
+			 <&m4u M4U_PORT_VENC_RD_COMV>,
+			 <&m4u M4U_PORT_VENC_CUR_LUMA>,
+			 <&m4u M4U_PORT_VENC_CUR_CHROMA>,
+			 <&m4u M4U_PORT_VENC_REF_LUMA>,
+			 <&m4u M4U_PORT_VENC_REF_CHROMA>;
+		status = "okay";
+	};
+};
+
+/*
+ * WDT30 (R129): 30 s "the kernel stopped scheduling" window.  Together with the
+ * zimage64 shim arming TOPRGU (120 s) and CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED
+ * this makes every boot self-healing: if the kernel hangs the SoC resets
+ * itself and the phone falls back to Android instead of staying unreachable.
+ */
+&toprgu {
+	/delete-property/ interrupts;
+	timeout-sec = <30>;
+};
