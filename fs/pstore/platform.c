@@ -753,7 +753,8 @@ static int __init pstore_init(void)
 
 	return ret;
 }
-late_initcall(pstore_init);
+/* PORT (v168): register early so very early boot crashes land in ramoops */
+subsys_initcall(pstore_init);
 
 static void __exit pstore_exit(void)
 {
