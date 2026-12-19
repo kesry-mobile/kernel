@@ -92,6 +92,11 @@ void mtk_mmsys_ddp_disconnect(struct device *dev,
 			      enum mtk_ddp_comp_id cur,
 			      enum mtk_ddp_comp_id next);
 
+/* PORT(v168) ROUND 45: cold-reset the MT6735 display blocks (OVL0/RDMA0/DITHER).
+ * See the long note in drivers/soc/mediatek/mtk-mmsys.c.
+ */
+int mtk_mmsys_disp_cold_reset(struct device *dev);
+
 void mtk_mmsys_ddp_dpi_fmt_config(struct device *dev, u32 val);
 
 void mtk_mmsys_merge_async_config(struct device *dev, int idx, int width,

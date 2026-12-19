@@ -4,6 +4,7 @@
  */
 
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/mailbox_controller.h>
 #include <linux/of.h>
@@ -107,9 +108,37 @@ static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc)
 	}
 }
 
+/* PORT(v168) ROUND 43: observation channel.  This is the OVL frame-done
+ * callback, i.e. the only place that proves the display pipeline produced a
+ * frame.  It runs in hard-IRQ context with the DDP clocks held by the enabled
+ * CRTC, so it is a safe place to touch a display register.  The timestamp is
+ * what matters for the boot race: the failing boot is "no frame-done within
+ * 100 ms of the first commit".
+ */
+static unsigned int v168_flip_n;
+static unsigned long v168_flip_first_j;
+
+/* PORT(v168) ROUND 44d: set when a frame-done actually delivers an event we were
+ * waiting for.  That is the only proof the DDP is producing frames, and it is
+ * what keeps the heal away from a working pipeline.  (The old "v168_flip_n == 0"
+ * test was defeated by the spurious frame-done that LK's leftover OVL INTSTA can
+ * raise - i65 - and k108's "first flush only" test left every later commit
+ * unprotected - i67/i70/i78.)
+ */
+static bool v168_pipeline_ok;
+
 static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
 {
 	unsigned long flags;
+
+	v168_flip_n++;
+	if (v168_flip_n == 1)
+		v168_flip_first_j = jiffies;
+	if (v168_flip_n <= 8)
+		pr_info("V168-DDP-FLIP n=%u msecs=%u first_msecs=%u enabled=%d\n",
+			v168_flip_n, jiffies_to_msecs(jiffies),
+			v168_flip_first_j ? jiffies_to_msecs(v168_flip_first_j) : 0,
+			mtk_crtc->enabled);
 
 	drm_crtc_handle_vblank(&mtk_crtc->base);
 
@@ -120,16 +149,386 @@ static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
 
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	if (!mtk_crtc->config_updating && mtk_crtc->pending_needs_vblank) {
+		/* PORT(v168) ROUND 44d: a real frame-done delivered an armed event
+		 * => the pipeline works; the heal must never touch it again.
+		 */
+		v168_pipeline_ok = true;
 		mtk_crtc_finish_page_flip(mtk_crtc);
 		mtk_crtc->pending_needs_vblank = false;
 	}
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 }
 
+/* PORT(v168) ROUND 43 fix: see the round note in the patch script.
+ * A commit whose vblank event never arrives must not be able to hold
+ * console_lock (fbcon takeover) for the full 10 s dependency timeout: that is
+ * what starves PID 1 and lets the hardware watchdog reset the phone.
+ */
+static struct delayed_work v168_event_watchdog;
+static struct mtk_crtc *v168_event_watchdog_crtc;
+static unsigned int v168_event_watchdog_flip;
+static bool v168_event_watchdog_ready;
+
+/* PORT(v168) ROUND 44: repair the "DDP up but not a single frame" state.
+ *
+ * Same sequence as the tail of mtk_crtc_ddp_hw_init(), i.e. every stage that
+ * the first commit already went through, but re-run in place: the clocks and
+ * the runtime-PM reference stay exactly as hw_init left them, and the mmsys
+ * routing is deliberately *not* touched (it reads back correct in the failing
+ * state - i46 - so re-routing cannot be the problem).
+ *
+ * Only the DSI needs more than start(); mtk_dsi_ddp_start() is mtk_dsi_poweron()
+ * (clocks/PHY/timing registers), while the video stream itself is started by the
+ * bridge enable, so v168_dsi_rekick() finishes the job.
+ */
+void v168_dsi_rekick(void);
+void mtk_plane_refresh_pending(struct drm_plane *plane);
+/* PORT(v168) ROUND 45: display-heal telemetry, implemented in mtk_dsi.c. */
+void v168_dsi_probe_hs(const char *why);
+void v168_dsi_deep_restart(void);
+/* mtk_crtc_ddp_config() is defined further down (the frame-done IRQ uses it) */
+static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
+				struct cmdq_pkt *cmdq_handle);
+
+#define V168_HEAL_MAX 4
+
+/* PORT(v168) ROUND 44c: set by the first mtk_crtc_atomic_flush() of a boot. */
+static bool v168_first_flush_done;
+
+static unsigned int v168_heal_attempts;
+
+/* PORT(v168) ROUND 194: the heal budget exists to stop an endless restart loop
+ * during one boot bring-up, not to limit recovery for the lifetime of the boot:
+ * every real stall (compositor blank/exit) gets a fresh budget.
+ */
+static void v168_heal_reset(void)
+{
+	v168_heal_attempts = 0;
+}
+
+/* PORT(v168) ROUND 97: the give-up branch runs on every commit after the heal
+ * exhausted its attempts (~4/s with a desktop retrying).  Log it once: the
+ * flood used to overwrite the whole ring buffer, i.e. exactly the boot log the
+ * next diagnosis needs.
+ */
+static bool v168_heal_gave_up_reported;
+
+/* PORT(v168) ROUND 45: the DSI/PHY power cycle is a one-shot last resort - it
+ * must not run on every following stuck commit.
+ */
+static bool v168_deep_done;
+
+static void v168_restart_pipeline(struct mtk_crtc *mtk_crtc)
+{
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct mtk_crtc_state *st;
+	unsigned int width, height, vrefresh;
+	int i;
+
+	if (WARN_ON(!crtc->state))
+		return;
+
+	width = crtc->state->adjusted_mode.hdisplay;
+	height = crtc->state->adjusted_mode.vdisplay;
+	vrefresh = drm_mode_vrefresh(&crtc->state->adjusted_mode);
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
+		mtk_ddp_comp_stop(mtk_crtc->ddp_comp[i]);
+
+	/*
+	 * PORT(v168) ROUND 45: a stuck block ignores every register write, so
+	 * without this block reset the restart below is a no-op (measured: with
+	 * the reset first, re-programming the OVL makes it scan again at ~60 Hz;
+	 * without it, nothing changes at all).  The mutex is not reset on
+	 * purpose: its MOD/SOF registers are written only by
+	 * mtk_crtc_ddp_hw_init(), which this path does not re-run, and the mmsys
+	 * routing survives the reset (measured).
+	 */
+	mtk_mmsys_disp_cold_reset(mtk_crtc->mmsys_dev);
+
+	mtk_mutex_disable(mtk_crtc->mutex);
+	mtk_mutex_enable(mtk_crtc->mutex);
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		if (i == 1)
+			mtk_ddp_comp_bgclr_in_on(mtk_crtc->ddp_comp[i]);
+
+		mtk_ddp_comp_config(mtk_crtc->ddp_comp[i], width, height,
+				    vrefresh, MTK_MAX_BPC, NULL);
+		mtk_ddp_comp_start(mtk_crtc->ddp_comp[i]);
+	}
+
+	/* PORT(v168) ROUND 44: the reason this heal exists.  The failing boot is
+	 * "OVL SRC_CON == 0", i.e. the layer config of the bring-up commit never
+	 * reached the hardware; with no layer the OVL scans nothing and never
+	 * raises a frame-done.  Re-derive every layer from the state DRM still
+	 * holds and write it - the same call the frame-done IRQ path makes
+	 * (mtk_crtc_ddp_irq) for configs that are still pending.
+	 */
+	st = to_mtk_crtc_state(crtc->state);
+	for (i = 0; i < mtk_crtc->layer_nr; i++)
+		mtk_plane_refresh_pending(&mtk_crtc->planes[i]);
+	/* the block size was written by the loop above; do not let a stale
+	 * pending_config() overwrite it with zeros.
+	 */
+	st->pending_config = false;
+	mtk_crtc->pending_async_planes = false;
+	mtk_crtc->pending_planes = true;
+	mtk_crtc_ddp_config(crtc, NULL);
+
+	v168_dsi_rekick();
+}
+
+static void v168_event_watchdog_fn(struct work_struct *work)
+{
+	struct mtk_crtc *mtk_crtc = v168_event_watchdog_crtc;
+
+	if (!mtk_crtc || !mtk_crtc->enabled)
+		return;
+	/* the DDP has delivered frames for an armed event: it works, so a late
+	 * signal here just means this commit finished - nothing to repair.
+	 */
+	if (v168_pipeline_ok)
+		return;
+	/* frames started flowing since the commit was armed */
+	if (v168_flip_n != v168_event_watchdog_flip)
+		return;
+	if (!mtk_crtc->event)
+		return;
+
+	if (v168_heal_attempts < V168_HEAL_MAX) {
+		v168_heal_attempts++;
+		pr_warn("V168-DDP-HEAL attempt=%u: no frame-done has ever been produced %u ms after the commit armed a vblank event -> restarting the DDP path\n",
+			v168_heal_attempts, 250);
+		/* PORT(v168) ROUND 45: the first heal runs in exactly the state
+		 * this round is about - one HS transfer here says whether the
+		 * DSI still completes a command at all.
+		 */
+		if (v168_heal_attempts == 1)
+			v168_dsi_probe_hs("pre-heal1");
+		v168_restart_pipeline(mtk_crtc);
+		pr_warn("V168-DDP-HEAL attempt=%u done (flip_n=%u)\n",
+			v168_heal_attempts, v168_flip_n);
+	} else {
+		if (!v168_heal_gave_up_reported) {
+			v168_heal_gave_up_reported = true;
+			pr_warn("V168-DDP-HEAL gave up after %u restarts -> completing the event early (was flip_n=%u); display is dead this boot, see notes/round97 (further commits stay silent)\n",
+				v168_heal_attempts, v168_flip_n);
+		}
+		/* PORT(v168) ROUND 45: the in-place restarts cannot touch the
+		 * DSI's power state, and with it the MIPI TX PLL.  Do that once.
+		 */
+		if (!v168_deep_done) {
+			v168_deep_done = true;
+			v168_dsi_deep_restart();
+		}
+	}
+
+	mtk_crtc_finish_page_flip(mtk_crtc);
+}
+
+static void mtk_crtc_arm_event_watchdog(struct mtk_crtc *mtk_crtc)
+{
+	if (!v168_event_watchdog_ready) {
+		INIT_DELAYED_WORK(&v168_event_watchdog, v168_event_watchdog_fn);
+		v168_event_watchdog_ready = true;
+	}
+
+	v168_event_watchdog_crtc = mtk_crtc;
+	v168_event_watchdog_flip = v168_flip_n;
+	schedule_delayed_work(&v168_event_watchdog, msecs_to_jiffies(250));
+}
+
+/* PORT(v168) ROUND 194: last-resort completion of a page-flip event.
+ *
+ * mtk_crtc->event is consumed only by the DDP frame-done interrupt, and this
+ * board can stop delivering that interrupt completely (last layer switched
+ * off, DSI stopped, DDP wedged) while the CRTC still reports "enabled".  An
+ * event left behind is not a cosmetic problem: the next atomic commit waits
+ * for its flip_done for 10 s per object inside
+ * drm_atomic_helper_wait_for_dependencies(), and for the fbdev restore commit
+ * on the last close() that happens with console_lock held.
+ *
+ * Completing the event here bounds that to V168_FLIP_GUARD_MS and, together
+ * with the immediate programming above, lets the very next commit bring the
+ * pipeline back to life without any help from the interrupt.  This is the same
+ * degradation DRM itself applies to a CRTC that has no_vblank.
+ */
+#define V168_FLIP_GUARD_MS	1000
+
+static struct delayed_work v168_flip_guard;
+static struct mtk_crtc *v168_flip_guard_crtc;
+static struct drm_pending_vblank_event *v168_flip_guard_event;
+static unsigned int v168_flip_guard_flip;
+static bool v168_flip_guard_rearmed;
+static bool v168_flip_guard_ready;
+
+/* defined below the heal counters it resets */
+static void v168_heal_reset(void);
+
+static void v168_flip_guard_fn(struct work_struct *work)
+{
+	struct mtk_crtc *mtk_crtc = v168_flip_guard_crtc;
+	unsigned long flags;
+	bool stale;
+
+	if (!mtk_crtc)
+		return;
+
+	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	stale = mtk_crtc->event && mtk_crtc->event == v168_flip_guard_event;
+	if (stale)
+		mtk_crtc->pending_needs_vblank = false;
+	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+
+	if (!stale)
+		return;
+
+	if (mtk_crtc->enabled && v168_flip_n == v168_flip_guard_flip) {
+		if (!v168_flip_guard_rearmed) {
+			/* Not a single frame since this commit armed its event.
+			 * Measured cause: the OVL frame-done enable bit is 0 while
+			 * RDMA/OVL/DSI still run (the layer-off path clears it),
+			 * and re-arming it restores 60 fps immediately - so try
+			 * that first and give the pipeline one more period.
+			 */
+			v168_flip_guard_rearmed = true;
+			pr_info("V168-DDP-FLIPGUARD no frame-done %u ms after arming the vblank event (flip_n=%u pending_planes=%d) -> re-arming the OVL frame-done interrupt\n",
+				V168_FLIP_GUARD_MS, v168_flip_n,
+				mtk_crtc->pending_planes);
+			mtk_ddp_comp_enable_vblank(mtk_crtc->ddp_comp[0]);
+			schedule_delayed_work(&v168_flip_guard,
+					      msecs_to_jiffies(100));
+			return;
+		}
+
+		/* Re-arming did not help: re-program the whole path from the state
+		 * DRM still holds (the sequence the boot-time heal uses).
+		 */
+		v168_heal_reset();
+		pr_info("V168-DDP-FLIPGUARD still no frame-done (flip_n=%u pending_planes=%d) -> restarting the DDP path\n",
+			v168_flip_n, mtk_crtc->pending_planes);
+		v168_restart_pipeline(mtk_crtc);
+	} else {
+		pr_info("V168-DDP-FLIPGUARD frame-done arrived too late (flip_n=%u) -> completing the event in software\n",
+			v168_flip_n);
+	}
+
+	mtk_crtc_finish_page_flip(mtk_crtc);
+}
+
+/* Called from mtk_crtc_atomic_flush() with mtk_crtc->event already armed. */
+static void mtk_crtc_arm_flip_guard(struct mtk_crtc *mtk_crtc)
+{
+	if (!mtk_crtc->event)
+		return;
+
+	if (!v168_flip_guard_ready) {
+		INIT_DELAYED_WORK(&v168_flip_guard, v168_flip_guard_fn);
+		v168_flip_guard_ready = true;
+	}
+
+	v168_flip_guard_crtc = mtk_crtc;
+	v168_flip_guard_event = mtk_crtc->event;
+	v168_flip_guard_flip = v168_flip_n;
+	v168_flip_guard_rearmed = false;
+	schedule_delayed_work(&v168_flip_guard,
+			      msecs_to_jiffies(V168_FLIP_GUARD_MS));
+}
+
+/*
+ * PORT(v168) ROUND 194: local copy of drm_atomic_helper_wait_for_vblanks()
+ * without its WARN_ON.
+ *
+ * The wait is still needed: it is what keeps the previous framebuffer from
+ * being released while the hardware may still be scanning it out.  What is
+ * wrong for this board is the warning - the only vblank source here is the OVL
+ * frame-done interrupt, and the OVL stops raising it as soon as nothing is
+ * being scanned out (compositor DPMS off / exit), so "no vblank within 100 ms"
+ * is the expected outcome there, not a driver bug.  Genuine stalls are reported
+ * by v168_flip_guard_fn() and the event path instead.
+ */
+static void v168_wait_for_vblanks(struct drm_device *dev,
+				  struct drm_atomic_state *state)
+{
+	struct drm_crtc *crtc;
+	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+	unsigned int crtc_mask = 0;
+	int i, ret;
+
+	/* Legacy cursor ioctls are completely unsynced. */
+	if (state->legacy_cursor_update)
+		return;
+
+	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state, new_crtc_state, i) {
+		/*
+		 * PORT(v168) ROUND 197c: wait for every CRTC that stays active,
+		 * even when no_vblank claims the commit needs no frame.  Measured
+		 * on k411: skipping that wait let userspace free a plane buffer
+		 * before the frame-done interrupt had programmed its replacement,
+		 * and OVL kept reading the freed buffer - exactly 10
+		 * "mtk-iommu ... fault type=0x5 ... read" entries per compositor
+		 * stop (k405, which had no such skip, measured 0).  A CRTC that is
+		 * being turned off is still skipped: its hardware is stopped
+		 * synchronously in atomic_disable().
+		 */
+		if (!new_crtc_state->active)
+			continue;
+
+		ret = drm_crtc_vblank_get(crtc);
+		if (ret != 0)
+			continue;
+
+		crtc_mask |= drm_crtc_mask(crtc);
+		state->crtcs[i].last_vblank_count = drm_crtc_vblank_count(crtc);
+	}
+
+	for_each_old_crtc_in_state(state, crtc, old_crtc_state, i) {
+		wait_queue_head_t *queue = drm_crtc_vblank_waitqueue(crtc);
+
+		if (!(crtc_mask & drm_crtc_mask(crtc)))
+			continue;
+
+		wait_event_timeout(*queue,
+				   state->crtcs[i].last_vblank_count !=
+					drm_crtc_vblank_count(crtc),
+				   msecs_to_jiffies(100));
+
+		drm_crtc_vblank_put(crtc);
+	}
+}
+
+/*
+ * PORT(v168) ROUND 194: this SoC needs the runtime-PM commit tail
+ * (drm_atomic_helper_commit_tail_rpm: modeset enables before plane updates) but
+ * a quiet vblank wait.  Everything else is the helper's own sequence.
+ */
+void mtk_atomic_commit_tail(struct drm_atomic_state *state)
+{
+	struct drm_device *dev = state->dev;
+
+	drm_atomic_helper_commit_modeset_disables(dev, state);
+	drm_atomic_helper_commit_modeset_enables(dev, state);
+	drm_atomic_helper_commit_planes(dev, state, DRM_PLANE_COMMIT_ACTIVE_ONLY);
+
+	drm_atomic_helper_fake_vblank(state);
+
+	drm_atomic_helper_commit_hw_done(state);
+
+	v168_wait_for_vblanks(dev, state);
+
+	drm_atomic_helper_cleanup_planes(dev, state);
+}
+
 static void mtk_crtc_destroy(struct drm_crtc *crtc)
 {
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int i;
+
+	if (v168_flip_guard_ready)
+		cancel_delayed_work_sync(&v168_flip_guard);
+	if (v168_event_watchdog_ready)
+		cancel_delayed_work_sync(&v168_event_watchdog);
 
 	mtk_mutex_put(mtk_crtc->mutex);
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
@@ -389,6 +788,18 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 		goto err_mutex_unprepare;
 	}
 
+	/*
+	 * PORT(v168) ROUND 45: do not inherit the display block state the
+	 * bootloader left behind.  A block whose flow-control state machine never
+	 * started cannot be started by register writes - only by this reset - and
+	 * this is the first moment where the block reset is safe: the DIS power
+	 * domain and the component clocks are on exactly here (writing mmsys
+	 * earlier hangs the AXI bus, see the note in mtk6735.dtsi).  Everything
+	 * wiped by the reset (mmsys routing, mutex MOD/SOF, OVL/RDMA/DITHER
+	 * config) is programmed again by the code that follows.
+	 */
+	mtk_mmsys_disp_cold_reset(mtk_crtc->mmsys_dev);
+
 	for (i = 0; i < mtk_crtc->ddp_comp_nr - 1; i++) {
 		if (!mtk_ddp_comp_connect(mtk_crtc->ddp_comp[i], mtk_crtc->mmsys_dev,
 					  mtk_crtc->ddp_comp[i + 1]->id))
@@ -429,6 +840,10 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 			mtk_ddp_comp_layer_config(comp, local_layer,
 						  plane_state, NULL);
 	}
+
+	pr_info("V168-DDP-HW-INIT ok msecs=%u comps=%d %ux%u@%u\n",
+		jiffies_to_msecs(jiffies), mtk_crtc->ddp_comp_nr,
+		width, height, vrefresh);
 
 	return 0;
 
@@ -506,12 +921,23 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 			state->pending_config = false;
 	}
 
+	drm_dbg_driver(crtc->dev,
+		       "V168-DDP-CFG pending_config=%d pending_planes=%d pending_async=%d\n",
+		       state->pending_config, mtk_crtc->pending_planes,
+		       mtk_crtc->pending_async_planes);
+
 	if (mtk_crtc->pending_planes) {
 		for (i = 0; i < mtk_crtc->layer_nr; i++) {
 			struct drm_plane *plane = &mtk_crtc->planes[i];
 			struct mtk_plane_state *plane_state;
 
 			plane_state = to_mtk_plane_state(plane->state);
+
+			drm_dbg_driver(crtc->dev,
+				       "V168-DDP-CFG layer=%u config=%d enable=%d dirty=%d\n",
+				       i, plane_state->pending.config,
+				       plane_state->pending.enable,
+				       plane_state->pending.dirty);
 
 			if (!plane_state->pending.config)
 				continue;
@@ -595,6 +1021,17 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	if (pending_async_planes)
 		mtk_crtc->pending_async_planes = true;
 
+	/*
+	 * PORT(v168) ROUND 194: the register writes stay in the frame-done callback
+	 * on purpose (docs/37).
+	 *
+	 * k402 tried to program this SoC from the commit path instead; measured
+	 * result: RDMA0_CTRL reads back 0 after the first blank, OVL INTEN is armed
+	 * but no frame-done is ever raised again, and every flip can then only be
+	 * completed by the software guard - writing the layer registers outside the
+	 * interrupt does not restart the RDMA.  So the proven interrupt-driven path
+	 * stays, and a stall is repaired by v168_flip_guard_fn() instead.
+	 */
 	if (priv->data->shadow_register) {
 		mtk_mutex_acquire(mtk_crtc->mutex);
 		mtk_crtc_ddp_config(crtc, NULL);
@@ -663,22 +1100,32 @@ static void mtk_crtc_ddp_irq(void *data)
 	mtk_drm_finish_page_flip(mtk_crtc);
 }
 
+/*
+ * PORT(v168) ROUND 195: the OVL frame-done interrupt is this board's only
+ * vblank source *and* the only context that programs the DDP (no CMDQ, no
+ * shadow_register), so it must not be tied to DRM's vblank-user refcount.
+ *
+ * Measured failure mode with the old gating: as soon as no page flip was
+ * pending, DRM dropped the reference, the interrupt was switched off, and the
+ * DDP stopped being programmed altogether - the next commit never reached the
+ * hardware, and after a blank (RDMA0_CTRL reads back 0) nothing could bring the
+ * path back: the commit that would re-enable the layer only writes its
+ * registers from that very interrupt (journal boot -1: 10 s stalls per object;
+ * k402/k403: guard fires once per second, no frame-done at all).
+ *
+ * The interrupt is therefore enabled for the whole time the CRTC is on
+ * (mtk_crtc_atomic_enable / _disable) and these two hooks only keep DRM's own
+ * bookkeeping happy.
+ */
 static int mtk_crtc_enable_vblank(struct drm_crtc *crtc)
 {
-	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
-
-	mtk_ddp_comp_enable_vblank(comp);
-
+	pr_debug("V168-DDP-VBLANK enable (serviced from atomic_enable)\n");
 	return 0;
 }
 
 static void mtk_crtc_disable_vblank(struct drm_crtc *crtc)
 {
-	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
-
-	mtk_ddp_comp_disable_vblank(comp);
+	pr_debug("V168-DDP-VBLANK disable (flip_n=%u)\n", v168_flip_n);
 }
 
 static void mtk_crtc_update_output(struct drm_crtc *crtc,
@@ -782,6 +1229,10 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 	struct drm_device *dev = mtk_crtc->base.dev;
 	int ret;
 
+	pr_debug("V168-TRACE mtk_crtc_atomic_enable enter\n");
+	pr_info("V168-DDP-ENABLE enter msecs=%u flip_n=%u\n",
+		jiffies_to_msecs(jiffies), v168_flip_n);
+
 	drm_dbg_driver(dev, "%s %d\n", __func__, crtc->base.id);
 
 	ret = mtk_ddp_comp_power_on(comp);
@@ -794,12 +1245,20 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 
 	ret = mtk_crtc_ddp_hw_init(mtk_crtc);
 	if (ret) {
+		pr_err("V168-DDP-ENABLE hw_init FAILED ret=%d - CRTC stays off, no vblank, no frame-done\n",
+		       ret);
 		mtk_ddp_comp_power_off(comp);
 		return;
 	}
 
 	drm_crtc_vblank_on(crtc);
+	/* PORT(v168) ROUND 195: the frame-done interrupt stays on for as long as
+	 * the CRTC is enabled - it is the DDP's only programming context.
+	 */
+	mtk_ddp_comp_enable_vblank(comp);
 	mtk_crtc->enabled = true;
+	pr_info("V168-DDP-ENABLE ok msecs=%u flip_n=%u\n",
+		jiffies_to_msecs(jiffies), v168_flip_n);
 }
 
 static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
@@ -833,9 +1292,27 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 				   mtk_crtc->cmdq_vblank_cnt == 0,
 				   msecs_to_jiffies(500));
 #endif
-	/* Wait for planes to be disabled */
-	drm_crtc_wait_one_vblank(crtc);
+	/*
+	 * PORT(v168) ROUND 35: wait one frame time for the DDP to drain the
+	 * plane-disable writes above.
+	 *
+	 * This used to be drm_crtc_wait_one_vblank(), but the atomic helpers
+	 * disable the panel bridge -- and with it the DSI output that is the
+	 * mutex's frame-end (EOF) source -- *before* they disable this CRTC
+	 * (drm_atomic_helper_disable_outputs()), so no frame-end interrupt can
+	 * arrive here any more: the wait always burned its full timeout and
+	 * WARNed ("vblank wait timed out on crtc 0", drm_vblank.c:1320), which
+	 * is exactly what the pstore console record of a clean reboot shows.
+	 * A frame is 1/59 s, so sleeping for 20 ms still guarantees that the
+	 * hardware finished the frame it was in, without depending on an
+	 * interrupt that cannot come.
+	 */
+	msleep(20);
 
+	/* PORT(v168) ROUND 195: stop the interrupt before the hw goes away, and
+	 * only here (the vblank refcount must not switch it off).
+	 */
+	mtk_ddp_comp_disable_vblank(comp);
 	drm_crtc_vblank_off(crtc);
 	mtk_crtc_ddp_hw_fini(mtk_crtc);
 	mtk_ddp_comp_power_off(comp);
@@ -853,8 +1330,48 @@ static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 	struct drm_device *dev = mtk_crtc->base.dev;
 	unsigned long flags;
 
-	if (mtk_crtc->event && mtk_crtc_state->base.event)
-		drm_err(dev, "new event while there is still a pending event\n");
+	pr_debug("V168-TRACE mtk_crtc_atomic_begin enter\n");
+
+	/* PORT(v168) ROUND 43d: the commit's input state.  "needs_modeset=0"
+	 * together with "self_enabled=0" is the failing-boot signature: the DRM
+	 * core believes the CRTC is already on (so it never calls atomic_enable
+	 * -> no hw_init -> no vblank_on -> the 100 ms vblank wait can never
+	 * succeed), while the driver never enabled anything.
+	 */
+	drm_dbg_driver(dev,
+		       "V168-DDP-BEGIN active=%d enable=%d needs_modeset=%d mode_changed=%d conn_changed=%d self_enabled=%d flip_n=%u\n",
+		       crtc_state->active, crtc_state->enable,
+		       drm_atomic_crtc_needs_modeset(crtc_state),
+		       crtc_state->mode_changed, crtc_state->connectors_changed,
+		       mtk_crtc->enabled, v168_flip_n);
+
+	/* PORT(v168) ROUND 196: the DDP is programmed only from the OVL frame-done
+	 * interrupt, and the layer-off path of this driver clears its enable bit
+	 * (measured: INTEN reads back 0 after a compositor stop, while RDMA and
+	 * DSI are still running; writing 0x2 restores 60 fps instantly).  Re-arm
+	 * it on every commit so a cleared bit can never outlive the next one.
+	 */
+	if (mtk_crtc->enabled)
+		mtk_ddp_comp_enable_vblank(mtk_crtc->ddp_comp[0]);
+
+	if (mtk_crtc->event && mtk_crtc_state->base.event) {
+		/*
+		 * PORT(v168) ROUND 35: the previous commit's frame end never
+		 * arrived.  This board has no CMDQ channel, so the OVL frame-done
+		 * interrupt is the only consumer of mtk_crtc->event, and the DSI
+		 * engine is stopped and restarted around every DSI transfer
+		 * (mtk_dsi.c: mtk_dsi_host_transfer(), used by the panel's init
+		 * and suspend sequences), which can lose one.
+		 *
+		 * Dropping the stale event (the old behaviour, plus the drm_err
+		 * below) leaves the commit that owns it waiting the full 10 s
+		 * flip_done timeout in drm_atomic_helper_wait_for_dependencies(),
+		 * which freezes the whole UI; completing it here degrades that to
+		 * a hiccup.
+		 */
+		drm_dbg_driver(dev, "completing stale event\n");
+		mtk_crtc_finish_page_flip(mtk_crtc);
+	}
 
 	if (mtk_crtc_state->base.event) {
 		mtk_crtc_state->base.event->pipe = drm_crtc_index(crtc);
@@ -868,18 +1385,94 @@ static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 	}
 }
 
+/* PORT(v168) ROUND 197: does this CRTC still have an enabled plane with a
+ * framebuffer?  If not, the OVL has nothing to scan out and - measured on this
+ * board - it stops raising frame-done entirely, so DRM must be told that this
+ * commit cannot produce a vblank (crtc_state->no_vblank), otherwise the flip
+ * event of such a commit can only be completed by a timeout.
+ */
+static bool v168_crtc_scans_out(struct drm_crtc *crtc)
+{
+	struct drm_plane *plane;
+
+	drm_for_each_plane_mask(plane, crtc->dev, crtc->state->plane_mask) {
+		if (plane->state->fb)
+			return true;
+	}
+
+	return false;
+}
+
 static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 				  struct drm_atomic_state *state)
 {
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int i;
 
+	pr_debug("V168-TRACE mtk_crtc_atomic_flush enter\n");
+
+	drm_dbg_driver(crtc->dev,
+		       "V168-DDP-FLUSH active=%d enable=%d needs_modeset=%d self_enabled=%d flip_n=%u\n",
+		       crtc->state->active, crtc->state->enable,
+		       drm_atomic_crtc_needs_modeset(crtc->state),
+		       mtk_crtc->enabled, v168_flip_n);
+
 	if (crtc->state->color_mgmt_changed)
 		for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
 			mtk_ddp_gamma_set(mtk_crtc->ddp_comp[i], crtc->state);
 			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
 		}
+	/* PORT(v168) ROUND 197: tell DRM when this commit cannot produce a
+	 * vblank.  drm_atomic_helper_fake_vblank() then completes its flip event
+	 * in software (the documented mechanism, used by writeback and PSR
+	 * drivers as well), instead of leaving it to our timer.
+	 */
+	crtc->state->no_vblank = !v168_crtc_scans_out(crtc);
+
 	mtk_crtc_update_config(mtk_crtc, !!mtk_crtc->event);
+
+	/* PORT(v168) ROUND 194: last resort for a commit that *does* scan out but
+	 * still gets no frame-done (stalled programming path) - see
+	 * v168_flip_guard_fn().  Commits without scan-out are already covered by
+	 * no_vblank above, so the guard will find no event left to complete.
+	 */
+	mtk_crtc_arm_flip_guard(mtk_crtc);
+
+	/* PORT(v168) ROUND 44c: do not wait for a frame-done to write the FIRST
+	 * config of a boot.
+	 *
+	 * mtk_crtc_update_config() only marks the config; with CMDQ off and
+	 * shadow_register false the write happens in mtk_crtc_ddp_irq(), i.e. at
+	 * the next frame-done - but the OVL needs the layer this very config
+	 * enables before it can complete a frame.  Dependency loop, and the
+	 * whole bring-up then waits 10 s for flip_done inside console_lock.
+	 * Healthy boots only escaped because a frame-done happened to arrive in
+	 * that window anyway (LK left the pipeline running) - that is the
+	 * intermittency this removes.
+	 */
+	if (!v168_first_flush_done) {
+		v168_first_flush_done = true;
+
+		drm_dbg_driver(crtc->dev,
+		       "V168-DDP-FIRSTFLUSH applying the bring-up config immediately flip_n=%u\n",
+		       v168_flip_n);
+		mtk_crtc_ddp_config(crtc, NULL);
+
+		/* Boot-bring-up only: if this very commit's event still has not
+		 * been delivered 250 ms later, the DDP really is stuck - repair
+		 * it (mtk_crtc.c) instead of letting the next commit wait 10 s
+		 * with console_lock held.
+		 */
+	}
+
+	/* PORT(v168) ROUND 44d: every commit carrying a page-flip event is
+	 * protected while the DDP has never delivered a frame - the bring-up one by
+	 * the immediate write above, the ones behind it by this watchdog, so that a
+	 * stuck commit can never hold console_lock for the full 10 s dependency
+	 * timeout (the k105 behaviour that keeps PID 1 alive).
+	 */
+	if (mtk_crtc->event && !v168_pipeline_ok)
+		mtk_crtc_arm_event_watchdog(mtk_crtc);
 }
 
 static const struct drm_crtc_funcs mtk_crtc_funcs = {

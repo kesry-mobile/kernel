@@ -355,6 +355,7 @@ static int mtk_mmsys_reset_update(struct reset_controller_dev *rcdev, unsigned l
 	id = id % MMSYS_SW_RESET_PER_REG;
 	reg = mmsys->data->sw0_rst_offset + offset;
 
+	pr_debug("V168-TRACE mmsys reset_update reg=%#x bit=%lu assert=%d\n", reg, id, assert);
 	spin_lock_irqsave(&mmsys->lock, flags);
 
 	if (assert)
@@ -382,6 +383,7 @@ static int mtk_mmsys_reset(struct reset_controller_dev *rcdev, unsigned long id)
 	int ret;
 
 	ret = mtk_mmsys_reset_assert(rcdev, id);
+	pr_debug("V168-TRACE mmsys reset enter id=%lu\n", id);
 	if (ret)
 		return ret;
 
@@ -395,6 +397,62 @@ static const struct reset_control_ops mtk_mmsys_reset_ops = {
 	.deassert = mtk_mmsys_reset_deassert,
 	.reset = mtk_mmsys_reset,
 };
+
+/*
+ * PORT(v168) ROUND 45: cold-reset the MT6735 display blocks.
+ *
+ * A display block can be left (by the bootloader, in the intermittent boot
+ * failure this port fights) in a state where its internal flow-control state
+ * machine never reaches "running", with a *byte-identical configuration* to a
+ * working pipeline, and no register write can move it: OVL0 then sits at
+ * FLOW_CTRL_DBG & 0x3ff == 0x100 while a running one reads 0x20, and OVL EN
+ * cycles, the OVL's own soft reset (0x14) plus a full layer reload, mutex SOF
+ * source changes, DSI mode changes, OVL INTEN = 0x1e2, LARB0 reset and
+ * SMI_COMMON reset all leave it exactly there.  Only a real block reset
+ * through SW0_RST_B clears it (0x100 -> 0x201), and programming the block again
+ * afterwards makes it scan again (measured live: frame-done interrupts resume
+ * at ~60 Hz and the RDMA progress registers start moving).
+ *
+ * The bit numbers below are MEASURED on this part (one bit pulsed at a time,
+ * checking every display block's registers after each pulse); the dt-binding is
+ * off by one for these blocks:
+ *	MUTEX 10, DISP_OVL0 12, DISP_RDMA0 13, DITHER 20, DSI 23.
+ * The DSI is deliberately left out: its PLL and video stream survive such a
+ * reset, but the DSI driver never re-initialises the link, so resetting it
+ * would kill the panel until the next boot.
+ *
+ * Only call this while the DIS power domain and the display clock gates are
+ * running: writing mmsys registers with the domain off hangs the AXI bus and
+ * freezes the SoC without a panic (found the hard way, see the note in the DTS).
+ */
+#define MT6735_MMSYS_DISP_RST_MASK	(BIT(12) | BIT(13) | BIT(20))
+
+int mtk_mmsys_disp_cold_reset(struct device *dev)
+{
+	struct mtk_mmsys *mmsys = dev_get_drvdata(dev);
+	unsigned long flags;
+	u32 offset, mask = MT6735_MMSYS_DISP_RST_MASK;
+
+	if (!mmsys || mmsys->data != &mt6735_mmsys_driver_data)
+		return -ENODEV;
+
+	offset = mmsys->data->sw0_rst_offset;
+
+	spin_lock_irqsave(&mmsys->lock, flags);
+	mtk_mmsys_update_bits(mmsys, offset, mask, 0, NULL);
+	spin_unlock_irqrestore(&mmsys->lock, flags);
+
+	udelay(10000);
+
+	spin_lock_irqsave(&mmsys->lock, flags);
+	mtk_mmsys_update_bits(mmsys, offset, mask, mask, NULL);
+	spin_unlock_irqrestore(&mmsys->lock, flags);
+
+	pr_info("V168-DDP-RESET display blocks cold-reset (SW0_RST_B mask %#x)\n", mask);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_mmsys_disp_cold_reset);
 
 static int mtk_mmsys_probe(struct platform_device *pdev)
 {

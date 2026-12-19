@@ -51,4 +51,5 @@ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
 		   unsigned int supported_rotations, const u32 blend_modes,
 		   const u32 *formats, size_t num_formats,
 		   bool supports_afbc, unsigned int plane_idx);
+void mtk_plane_refresh_pending(struct drm_plane *plane);
 #endif

@@ -506,6 +506,12 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 	unsigned int ignore_pixel_alpha = 0;
 	unsigned int con;
 
+	pr_info("V168-OVL-LAYER idx=%u enable=%d config=%d addr=%#llx pitch=%u %ux%u%s\n",
+		idx, pending->enable, pending->config,
+		(unsigned long long)pending->addr, pending->pitch,
+		pending->width, pending->height,
+		pending->enable ? "" : " -> SRC_CON bit cleared (layer OFF)");
+
 	if (!pending->enable) {
 		mtk_ovl_layer_off(dev, idx, cmdq_pkt);
 		return;

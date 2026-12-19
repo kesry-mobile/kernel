@@ -37,7 +37,8 @@
 #define DRIVER_MINOR 0
 
 static const struct drm_mode_config_helper_funcs mtk_drm_mode_config_helpers = {
-	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
+	/* PORT(v168) ROUND 194: see mtk_atomic_commit_tail() */
+	.atomic_commit_tail = mtk_atomic_commit_tail,
 };
 
 static struct drm_framebuffer *
@@ -482,6 +483,8 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	struct drm_crtc *crtc;
 	int ret, i, j;
 
+	pr_debug("V168-TRACE mtk_drm_kms_init enter\n");
+
 	if (drm_firmware_drivers_only())
 		return -ENODEV;
 
@@ -516,6 +519,7 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	 * Ensure internal panels are at the top of the connector list before
 	 * crtc creation.
 	 */
+	pr_debug("V168-TRACE component_bind_all done\n");
 	drm_helper_move_panel_connectors_to_head(drm);
 
 	/*
@@ -597,9 +601,11 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	drm_kms_helper_poll_init(drm);
 	drm_mode_config_reset(drm);
 
+	pr_debug("V168-TRACE mtk_drm_kms_init done\n");
 	return 0;
 
 err_component_unbind:
+	pr_debug("V168-TRACE mtk_drm_kms_init err ret=%d\n", ret);
 	for (i = 0; i < private->data->mmsys_dev_num; i++)
 		component_unbind_all(private->all_drm_private[i]->dev, drm);
 
@@ -656,6 +662,8 @@ static int mtk_drm_bind(struct device *dev)
 	struct drm_device *drm;
 	int ret, i;
 
+	pr_debug("V168-TRACE mtk_drm_bind enter\n");
+
 	pdev = of_find_device_by_node(private->mutex_node);
 	if (!pdev) {
 		dev_err(dev, "Waiting for disp-mutex device %pOF\n",
@@ -692,6 +700,7 @@ static int mtk_drm_bind(struct device *dev)
 
 	drm_client_setup(drm, NULL);
 
+	pr_debug("V168-TRACE mtk_drm_bind done\n");
 	return 0;
 
 err_deinit:
@@ -702,6 +711,7 @@ err_free:
 	for (i = 0; i < private->data->mmsys_dev_num; i++)
 		private->all_drm_private[i]->drm = NULL;
 err_put_dev:
+	pr_debug("V168-TRACE mtk_drm_bind err ret=%d\n", ret);
 	put_device(private->mutex_dev);
 	return ret;
 }

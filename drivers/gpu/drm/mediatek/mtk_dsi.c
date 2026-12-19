@@ -5,6 +5,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/component.h>
 #include <linux/iopoll.h>
 #include <linux/irq.h>
@@ -28,9 +29,42 @@
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_simple_kms_helper.h>
 
+/* PORT(v168): implemented below, called from mtk_crtc.c (display heal). */
+void v168_dsi_rekick(void);
+
 #include "mtk_ddp_comp.h"
 #include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
+
+/* PORT(v168) ROUND 43: fault-injection switch, settable from the
+ * kernel command line (v168_dsi_nostart=1).
+ */
+static bool v168_dsi_nostart;
+core_param(v168_dsi_nostart, v168_dsi_nostart, bool, 0644);
+
+/* PORT(v168) ROUND 44: one-shot variant of the fault above, used to verify the
+ * new display heal (mtk_crtc.c).  The first mtk_output_dsi_enable() - the call
+ * that really starts the video stream - skips mtk_dsi_start(); every later call
+ * (in particular the heal's re-kick) starts the engine normally.  Without the
+ * heal this is an unrecoverable "pipeline up, never a frame" boot, i.e. the
+ * intermittent failure made deterministic.
+ */
+static bool v168_dsi_nostart_once;
+core_param(v168_dsi_nostart_once, v168_dsi_nostart_once, bool, 0644);
+static bool v168_nostart_once_used;
+
+/* The display path this port runs has exactly one DSI, and mtk_crtc.c cannot
+ * reach a bridge, so the heal gets to it through this pointer.
+ */
+static struct mtk_dsi *v168_dsi_g;
+
+/* PORT(v168) ROUND 45: the frame-timing hunt (definitions at the end of the
+ * file, right after mtk_dsi_host_transfer()).
+ */
+static void mtk_output_dsi_enable(struct mtk_dsi *dsi);
+static void v168_dsi_dump_regs(const char *why);
+void v168_dsi_probe_hs(const char *why);
+void v168_dsi_deep_restart(void);
 
 #define DSI_START		0x00
 
@@ -211,6 +245,12 @@ struct mtk_dsi {
 	struct clk *digital_clk;
 	struct clk *hs_clk;
 
+	/* PORT(v168) ROUND 45: kept so that a deliberate DSI power-down can mask
+	 * the IRQ, which must not run its register reads while the DSI's own
+	 * clocks are off.
+	 */
+	int irq;
+
 	u32 data_rate;
 
 	unsigned long mode_flags;
@@ -292,6 +332,7 @@ static void mtk_dsi_phy_timconfig(struct mtk_dsi *dsi)
 
 static void mtk_dsi_enable(struct mtk_dsi *dsi)
 {
+	pr_debug("V168-TRACE mtk_dsi_enable enter\n");
 	mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_EN, DSI_EN);
 }
 
@@ -355,6 +396,8 @@ static void mtk_dsi_set_mode(struct mtk_dsi *dsi)
 {
 	u32 vid_mode = CMD_MODE;
 
+	pr_debug("V168-TRACE mtk_dsi_set_mode enter\n");
+
 	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
 		if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_BURST)
 			vid_mode = BURST_MODE;
@@ -365,6 +408,9 @@ static void mtk_dsi_set_mode(struct mtk_dsi *dsi)
 	}
 
 	writel(vid_mode, dsi->regs + DSI_MODE_CTRL);
+	pr_info("V168-DSI-MODE wrote=%#x readback=%#x mode_flags=%#lx msecs=%u\n",
+		vid_mode, readl(dsi->regs + DSI_MODE_CTRL), dsi->mode_flags,
+		jiffies_to_msecs(jiffies));
 }
 
 static void mtk_dsi_set_vm_cmd(struct mtk_dsi *dsi)
@@ -586,15 +632,41 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 	mtk_dsi_ps_control(dsi, false);
 }
 
+static unsigned int v168_dsi_start_n;
+static unsigned int v168_dsi_stop_n;
+
 static void mtk_dsi_start(struct mtk_dsi *dsi)
 {
+	pr_debug("V168-TRACE mtk_dsi_start enter\n");
+	/* PORT(v168) ROUND 43 probe: `v168_dsi_nostart=1` on the kernel command
+	 * line makes this a no-op, so the DSI engine is never kicked and the DDP
+	 * produces no frame-done at all - the deterministic reproduction of the
+	 * intermittent boot failure (used to verify the event watchdog).
+	 */
+	if (v168_dsi_nostart) {
+		pr_warn("V168-DSI-NOSTART fault active: DSI engine not started\n");
+		return;
+	}
 	writel(0, dsi->regs + DSI_START);
 	writel(1, dsi->regs + DSI_START);
+	v168_dsi_start_n++;
+	if (v168_dsi_start_n <= 12 || (v168_dsi_start_n & 0x3f) == 0)
+		pr_info("V168-DSI-START n=%u msecs=%u start=%#x mode=%#x\n",
+			v168_dsi_start_n, jiffies_to_msecs(jiffies),
+			readl(dsi->regs + DSI_START),
+			readl(dsi->regs + DSI_MODE_CTRL));
 }
 
 static void mtk_dsi_stop(struct mtk_dsi *dsi)
 {
+	pr_debug("V168-TRACE mtk_dsi_stop enter\n");
 	writel(0, dsi->regs + DSI_START);
+	v168_dsi_stop_n++;
+	if (v168_dsi_stop_n <= 12 || (v168_dsi_stop_n & 0x3f) == 0)
+		pr_info("V168-DSI-STOP n=%u msecs=%u start=%#x mode=%#x\n",
+			v168_dsi_stop_n, jiffies_to_msecs(jiffies),
+			readl(dsi->regs + DSI_START),
+			readl(dsi->regs + DSI_MODE_CTRL));
 }
 
 static void mtk_dsi_set_cmd_mode(struct mtk_dsi *dsi)
@@ -625,9 +697,11 @@ static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,
 	s32 ret = 0;
 	unsigned long jiffies = msecs_to_jiffies(timeout);
 
+	pr_debug("V168-TRACE mtk_dsi_wait_for_irq_done wait start irq_flag=%#x\n", irq_flag);
 	ret = wait_event_interruptible_timeout(dsi->irq_wait_queue,
 					       dsi->irq_data & irq_flag,
 					       jiffies);
+	pr_debug("V168-TRACE mtk_dsi_wait_for_irq_done wait done ret=%d\n", ret);
 	if (ret == 0) {
 		DRM_WARN("Wait DSI IRQ(0x%08x) Timeout\n", irq_flag);
 
@@ -662,6 +736,7 @@ static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
 
 static s32 mtk_dsi_switch_to_cmd_mode(struct mtk_dsi *dsi, u8 irq_flag, u32 t)
 {
+	pr_debug("V168-TRACE mtk_dsi_switch_to_cmd_mode enter\n");
 	mtk_dsi_irq_data_clear(dsi, irq_flag);
 	mtk_dsi_set_cmd_mode(dsi);
 
@@ -670,8 +745,10 @@ static s32 mtk_dsi_switch_to_cmd_mode(struct mtk_dsi *dsi, u8 irq_flag, u32 t)
 
 	if (!mtk_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
 		DRM_ERROR("failed to switch cmd mode\n");
+		pr_debug("V168-TRACE mtk_dsi_switch_to_cmd_mode ret=-ETIME\n");
 		return -ETIME;
 	} else {
+		pr_debug("V168-TRACE mtk_dsi_switch_to_cmd_mode ret=0\n");
 		return 0;
 	}
 }
@@ -681,6 +758,8 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	struct device *dev = dsi->host.dev;
 	int ret;
 	u32 bit_per_pixel;
+
+	pr_debug("V168-TRACE mtk_dsi_poweron enter\n");
 
 	if (++dsi->refcount != 1)
 		return 0;
@@ -695,13 +774,30 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	dsi->data_rate = DIV_ROUND_UP_ULL(dsi->vm.pixelclock * bit_per_pixel,
 					  dsi->lanes);
 
+	/* PORT(v168) ROUND 45: every input of the DSI bit clock, in one line.
+	 * A dead MIPI TX PLL is invisible in the panel's init table (LP link) and
+	 * phy_power_on() is not checked at all in the upstream code, so this is
+	 * the only place that would ever say so.
+	 */
 	ret = clk_set_rate(dsi->hs_clk, dsi->data_rate);
+	{
+		struct clk *v168_hs_parent = clk_get_parent(dsi->hs_clk);
+
+		pr_info("V168-DSI-CLK set_rate_hs=%d want=%llu vm_pixelclock=%lu hs=%lu hs_parent=%s/%lu engine=%lu digital=%lu lanes=%u\n",
+			ret, (unsigned long long)dsi->data_rate, dsi->vm.pixelclock,
+			clk_get_rate(dsi->hs_clk),
+			v168_hs_parent ? __clk_get_name(v168_hs_parent) : "none",
+			v168_hs_parent ? clk_get_rate(v168_hs_parent) : 0,
+			clk_get_rate(dsi->engine_clk),
+			clk_get_rate(dsi->digital_clk), dsi->lanes);
+	}
 	if (ret < 0) {
 		dev_err(dev, "Failed to set data rate: %d\n", ret);
 		goto err_refcount;
 	}
 
-	phy_power_on(dsi->phy);
+	ret = phy_power_on(dsi->phy);
+	pr_info("V168-DSI-CLK phy_power_on=%d\n", ret);
 
 	ret = clk_prepare_enable(dsi->engine_clk);
 	if (ret < 0) {
@@ -774,6 +870,8 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 
 static void mtk_dsi_lane_ready(struct mtk_dsi *dsi)
 {
+	pr_debug("V168-TRACE mtk_dsi_lane_ready enter\n");
+
 	if (!dsi->lanes_ready) {
 		dsi->lanes_ready = true;
 		mtk_dsi_rxtx_control(dsi);
@@ -785,6 +883,8 @@ static void mtk_dsi_lane_ready(struct mtk_dsi *dsi)
 		usleep_range(1000, 3000);
 		/* The reaction time after pulling up the mipi signal for dsi_rx */
 	}
+
+	pr_debug("V168-TRACE mtk_dsi_lane_ready done\n");
 }
 
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
@@ -796,9 +896,61 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
 	mtk_dsi_set_mode(dsi);
 	mtk_dsi_clk_hs_mode(dsi, 1);
 
-	mtk_dsi_start(dsi);
+	if (v168_dsi_nostart_once && !v168_nostart_once_used) {
+		v168_nostart_once_used = true;
+		pr_warn("V168-DSI-NOSTART-ONCE fault active: video stream NOT started (the heal must repair this)\n");
+	} else {
+		mtk_dsi_start(dsi);
+	}
 
 	dsi->enabled = true;
+
+	/* PORT(v168) ROUND 45: same code path in every boot, so a healthy and a
+	 * failing boot can be compared register for register at the same moment.
+	 */
+	v168_dsi_dump_regs("after-start");
+}
+
+/* PORT(v168) ROUND 44: re-kick the DSI video stream.
+ *
+ * The intermittent boot failure is "the DDP is fully programmed but never
+ * produces a single frame-done" (i46: DSI_MODE_CTRL=video, DSI_START=1, mux and
+ * mutex routing identical to a healthy boot, clocks on, OVL enabled - and zero
+ * frame-done interrupts).  Re-running the start sequence is the smallest action
+ * that can restart that frame timing from the DSI side.
+ *
+ * Called from the CRTC's frame-done watchdog in the very state which that
+ * watchdog proves safe: mtk_crtc_ddp_hw_init() has taken the runtime-PM
+ * reference and it is only dropped in mtk_crtc_ddp_hw_fini(), which cannot have
+ * run yet (the commit that armed the event is still outstanding), so the DSI
+ * clocks are on and reading these registers cannot hang the AXI bus.
+ */
+void v168_dsi_rekick(void)
+{
+	struct mtk_dsi *dsi = v168_dsi_g;
+
+	/* refcount == 0 means mtk_dsi_poweroff() disabled the clocks: reading a
+	 * register then would hang the SoC (the k99 accident), so do nothing.
+	 */
+	if (!dsi || dsi->refcount == 0)
+		return;
+
+	pr_warn("V168-DSI-REKICK before: mode=%#x start=%#x intsta=%#x con=%#x start_n=%u\n",
+		readl(dsi->regs + DSI_MODE_CTRL), readl(dsi->regs + DSI_START),
+		readl(dsi->regs + DSI_INTSTA), readl(dsi->regs + DSI_CON_CTRL),
+		v168_dsi_start_n);
+
+	mtk_dsi_stop(dsi);
+	mtk_dsi_lane_ready(dsi);
+	mtk_dsi_config_vdo_timing(dsi);
+	mtk_dsi_set_mode(dsi);
+	mtk_dsi_clk_hs_mode(dsi, 1);
+	mtk_dsi_start(dsi);
+
+	pr_warn("V168-DSI-REKICK after: mode=%#x start=%#x intsta=%#x con=%#x start_n=%u\n",
+		readl(dsi->regs + DSI_MODE_CTRL), readl(dsi->regs + DSI_START),
+		readl(dsi->regs + DSI_INTSTA), readl(dsi->regs + DSI_CON_CTRL),
+		v168_dsi_start_n);
 }
 
 static void mtk_output_dsi_disable(struct mtk_dsi *dsi)
@@ -816,6 +968,7 @@ static int mtk_dsi_bridge_attach(struct drm_bridge *bridge,
 	struct mtk_dsi *dsi = bridge_to_dsi(bridge);
 
 	/* Attach the panel or bridge to the dsi bridge */
+	pr_debug("V168-TRACE dsi_bridge_attach enter\n");
 	return drm_bridge_attach(encoder, dsi->next_bridge,
 				 &dsi->bridge, flags);
 }
@@ -916,6 +1069,7 @@ static int mtk_dsi_encoder_init(struct drm_device *drm, struct mtk_dsi *dsi)
 {
 	int ret;
 
+	pr_debug("V168-TRACE encoder_init enter\n");
 	ret = drm_simple_encoder_init(drm, &dsi->encoder,
 				      DRM_MODE_ENCODER_DSI);
 	if (ret) {
@@ -923,22 +1077,26 @@ static int mtk_dsi_encoder_init(struct drm_device *drm, struct mtk_dsi *dsi)
 		return ret;
 	}
 
+	pr_debug("V168-TRACE encoder_init simple_encoder ok\n");
 	ret = mtk_find_possible_crtcs(drm, dsi->host.dev);
 	if (ret < 0)
 		goto err_cleanup_encoder;
 	dsi->encoder.possible_crtcs = ret;
 
+	pr_debug("V168-TRACE encoder_init crtcs ok\n");
 	ret = drm_bridge_attach(&dsi->encoder, &dsi->bridge, NULL,
 				DRM_BRIDGE_ATTACH_NO_CONNECTOR);
 	if (ret)
 		goto err_cleanup_encoder;
 
+	pr_debug("V168-TRACE encoder_init bridge attached\n");
 	dsi->connector = drm_bridge_connector_init(drm, &dsi->encoder);
 	if (IS_ERR(dsi->connector)) {
 		DRM_ERROR("Unable to create bridge connector\n");
 		ret = PTR_ERR(dsi->connector);
 		goto err_cleanup_encoder;
 	}
+	pr_debug("V168-TRACE encoder_init connector ok\n");
 	drm_connector_attach_encoder(dsi->connector, &dsi->encoder);
 
 	return 0;
@@ -963,11 +1121,20 @@ static int mtk_dsi_bind(struct device *dev, struct device *master, void *data)
 	struct drm_device *drm = data;
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
 
+	pr_debug("V168-TRACE dsi_bind enter\n");
 	ret = mtk_dsi_encoder_init(drm, dsi);
+	pr_debug("V168-TRACE dsi_bind encoder_init ret=%d\n", ret);
 	if (ret)
 		return ret;
 
-	return device_reset_optional(dev);
+	pr_debug("V168-TRACE dsi_bind device_reset_optional enter\n");
+	ret = device_reset_optional(dev);
+	pr_debug("V168-TRACE dsi_bind device_reset_optional ret=%d\n", ret);
+
+	/* PORT(v168) ROUND 44: hand the instance to the display heal. */
+	v168_dsi_g = dsi;
+
+	return ret;
 }
 
 static void mtk_dsi_unbind(struct device *dev, struct device *master,
@@ -990,10 +1157,13 @@ static int mtk_dsi_host_attach(struct mipi_dsi_host *host,
 	struct device *dev = host->dev;
 	int ret;
 
+	pr_debug("V168-TRACE mtk_dsi_host_attach enter\n");
+
 	dsi->lanes = device->lanes;
 	dsi->format = device->format;
 	dsi->mode_flags = device->mode_flags;
 	dsi->next_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 1, 0);
+	pr_debug("V168-TRACE mtk_dsi_host_attach bridge1 ret=%d\n", IS_ERR(dsi->next_bridge) ? (int)PTR_ERR(dsi->next_bridge) : 0);
 	if (IS_ERR(dsi->next_bridge)) {
 		ret = PTR_ERR(dsi->next_bridge);
 		if (ret == -EPROBE_DEFER)
@@ -1001,13 +1171,40 @@ static int mtk_dsi_host_attach(struct mipi_dsi_host *host,
 
 		/* Old devicetree has only one endpoint */
 		dsi->next_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 0, 0);
+		pr_debug("V168-TRACE mtk_dsi_host_attach bridge0 ret=%d\n", IS_ERR(dsi->next_bridge) ? (int)PTR_ERR(dsi->next_bridge) : 0);
 		if (IS_ERR(dsi->next_bridge))
 			return PTR_ERR(dsi->next_bridge);
 	}
 
+	/*
+	 * PORT(v168): upstream fix "drm/mediatek: dsi: Fix DSI host and panel
+	 * bridge pre-enable order" (Louis-Alexis Eyraud, Collabora).
+	 *
+	 * Since c9b1150a68d9 ("drm/atomic-helper: Re-order bridge chain
+	 * pre-enable and post-disable") the bridge pre_enable callbacks run
+	 * before the CRTC enable.  In mediatek-drm that meant the panel's
+	 * prepare() - which reads the panel ID and pushes the init table via
+	 * mtk_dsi_host_transfer() - ran before mtk_dsi_poweron() had enabled the
+	 * DSI clocks and PHY, so every transfer timed out:
+	 *
+	 *   [drm] Wait DSI IRQ(0x00000003) Timeout        (LPRX_RD_RDY|CMD_DONE)
+	 *   panel-v168-nt35521 ...: panel id (0xc5) not readable: -62
+	 *   [drm] Wait DSI IRQ(0x0000000a) Timeout
+	 *   [drm:mtk_dsi_host_transfer] *ERROR* failed to switch cmd mode
+	 *   panel-v168-nt35521 ...: init: failed to write 0xff
+	 *
+	 * The screen still came up because LK had already initialised the panel,
+	 * but the 142-command vendor init table was never sent and the failed
+	 * stop/switch/start churn was visible as flicker after boot.  Asking for
+	 * the DSI host bridge to be pre-enabled first fixes both.
+	 */
+	dsi->bridge.pre_enable_prev_first = true;
+
 	drm_bridge_add(&dsi->bridge);
+	pr_debug("V168-TRACE mtk_dsi_host_attach bridge added\n");
 
 	ret = component_add(host->dev, &mtk_dsi_component_ops);
+	pr_debug("V168-TRACE mtk_dsi_host_attach component_add ret=%d\n", ret);
 	if (ret) {
 		DRM_ERROR("failed to add dsi_host component: %d\n", ret);
 		drm_bridge_remove(&dsi->bridge);
@@ -1032,8 +1229,10 @@ static void mtk_dsi_wait_for_idle(struct mtk_dsi *dsi)
 	int ret;
 	u32 val;
 
+	pr_debug("V168-TRACE mtk_dsi_wait_for_idle poll start\n");
 	ret = readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY),
 				 4, 2000000);
+	pr_debug("V168-TRACE mtk_dsi_wait_for_idle poll done ret=%d\n", ret);
 	if (ret) {
 		DRM_WARN("polling dsi wait not busy timeout!\n");
 
@@ -1108,15 +1307,19 @@ static void mtk_dsi_cmdq(struct mtk_dsi *dsi, const struct mipi_dsi_msg *msg)
 static ssize_t mtk_dsi_host_send_cmd(struct mtk_dsi *dsi,
 				     const struct mipi_dsi_msg *msg, u8 flag)
 {
+	pr_debug("V168-TRACE mtk_dsi_host_send_cmd enter\n");
 	mtk_dsi_wait_for_idle(dsi);
 	mtk_dsi_irq_data_clear(dsi, flag);
 	mtk_dsi_cmdq(dsi, msg);
 	mtk_dsi_start(dsi);
 
-	if (!mtk_dsi_wait_for_irq_done(dsi, flag, 2000))
+	if (!mtk_dsi_wait_for_irq_done(dsi, flag, 2000)) {
+		pr_debug("V168-TRACE mtk_dsi_host_send_cmd ret=-ETIME\n");
 		return -ETIME;
-	else
+	} else {
+		pr_debug("V168-TRACE mtk_dsi_host_send_cmd ret=0\n");
 		return 0;
+	}
 }
 
 static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
@@ -1132,6 +1335,8 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if (dsi_mode & MODE) {
+		pr_info("V168-DSI-XFER entered while STREAMING (mode=%#x): switching to command mode, msecs=%u start_n=%u\n",
+			dsi_mode, jiffies_to_msecs(jiffies), v168_dsi_start_n);
 		mtk_dsi_stop(dsi);
 		ret = mtk_dsi_switch_to_cmd_mode(dsi, CMD_DONE_INT_FLAG |
 						 VM_DONE_INT_FLAG, 500);
@@ -1150,8 +1355,23 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	if (ret)
 		goto restore_dsi_mode;
 
-	if (!MTK_DSI_HOST_IS_READ(msg->type))
+	if (!MTK_DSI_HOST_IS_READ(msg->type)) {
+		/* PORT(v168) ROUND 44: this success path used to return with the
+		 * DSI still in command mode - i.e. a DCS write that raced a
+		 * running video stream killed the stream for good.  Put the video
+		 * mode back, but only if we were streaming because *we* had
+		 * started it (dsi->enabled): during the panel's init table the
+		 * DSI is still in LK's leftover mode and no restore is wanted
+		 * (it would add a stop/switch/start dance per command).
+		 */
+		if ((dsi_mode & MODE) && dsi->enabled) {
+			pr_info("V168-DSI-XFER restore video mode (path=write ok) msecs=%u\n",
+				jiffies_to_msecs(jiffies));
+			mtk_dsi_set_mode(dsi);
+			mtk_dsi_start(dsi);
+		}
 		return 0;
+	}
 
 	if (!msg->rx_buf) {
 		DRM_ERROR("dsi receive buffer size may be NULL\n");
@@ -1181,15 +1401,147 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	DRM_INFO("dsi get %zd byte data from the panel address(0x%x)\n",
 		 recv_cnt, *((u8 *)(msg->tx_buf)));
 
+	/* PORT(v168) ROUND 44: same as the write path - a read issued while our
+	 * video stream was running used to leave the DSI in command mode.
+	 */
+	if ((dsi_mode & MODE) && dsi->enabled) {
+		pr_info("V168-DSI-XFER restore video mode (path=read ok) msecs=%u\n",
+			jiffies_to_msecs(jiffies));
+		mtk_dsi_set_mode(dsi);
+		mtk_dsi_start(dsi);
+	}
+
 	return recv_cnt;
 
 restore_dsi_mode:
 	if (dsi_mode & MODE) {
+		pr_info("V168-DSI-XFER restore video mode (path=error) msecs=%u\n",
+			jiffies_to_msecs(jiffies));
 		mtk_dsi_set_mode(dsi);
 		mtk_dsi_start(dsi);
 	}
 
 	return ret;
+}
+
+/* PORT(v168) ROUND 45 --------------------------------------------------------
+ * The frame-timing hunt.
+ *
+ * Safety rules kept from k99/k104: the DSI registers are only touched either
+ * right after the video stream was started (clocks on, by construction) or in a
+ * state the CRTC's frame-done watchdog has already proved broken while
+ * mtk_dsi_poweron() still holds its reference.  v168_dsi_deep_restart() drops
+ * that reference on purpose, so it masks the DSI IRQ around it - the handler
+ * must not read a register while the DSI's own clocks are off.
+ */
+static void v168_dsi_dump_regs(const char *why)
+{
+	struct mtk_dsi *dsi = v168_dsi_g;
+	u32 v[16];
+	int i;
+
+	if (!dsi || dsi->refcount == 0)
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(v); i++)
+		v[i] = readl(dsi->regs + 0x140 + 4 * i);
+
+	pr_info("V168-DSI-REG %s start=%#x mode=%#x con=%#x intsta=%#x inten=%#x lccon=%#x ld0=%#x refcount=%d enabled=%d\n",
+		why, readl(dsi->regs + DSI_START), readl(dsi->regs + DSI_MODE_CTRL),
+		readl(dsi->regs + DSI_CON_CTRL), readl(dsi->regs + DSI_INTSTA),
+		readl(dsi->regs + DSI_INTEN), readl(dsi->regs + DSI_PHY_LCCON),
+		readl(dsi->regs + DSI_PHY_LD0CON), dsi->refcount, dsi->enabled);
+	pr_info("V168-DSI-REG %s 140..17c %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		why, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+		v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+}
+
+/* A DCS read of the panel's display id over the *HS* link.  The panel's own
+ * init table runs with MIPI_DSI_MODE_LPM set, so it says nothing about the HS
+ * path: this one needs the MIPI TX PLL to be running.  It is only called from
+ * the failing state (the watchdog verified that no frame ever came), where a
+ * disturbed video stream cannot hurt anything, and it restores the video mode
+ * afterwards through the same path a normal DCS write uses.
+ */
+void v168_dsi_probe_hs(const char *why)
+{
+	struct mtk_dsi *dsi = v168_dsi_g;
+	u8 tx = 0x04;		/* MIPI_DCS_GET_DISPLAY_ID */
+	u8 rx[8] = { 0 };
+	struct mipi_dsi_msg msg = {
+		.type = MIPI_DSI_DCS_READ,
+		.tx_buf = &tx,
+		.tx_len = 1,
+		.rx_buf = rx,
+		.rx_len = sizeof(rx),
+	};
+	unsigned long mf;
+	ssize_t r;
+
+	if (!dsi || dsi->refcount == 0)
+		return;
+
+	v168_dsi_dump_regs(why);
+
+	mf = dsi->mode_flags;
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	r = mtk_dsi_host_transfer(&dsi->host, &msg);
+	dsi->mode_flags = mf;
+
+	pr_warn("V168-DSI-PROBE %s HS DCS-read 0x%02x -> %zd rx=%02x %02x %02x %02x irq_data=%#x\n",
+		why, tx, r, rx[0], rx[1], rx[2], rx[3], dsi->irq_data);
+
+	v168_dsi_dump_regs(why);
+}
+
+/* The only repair that has never been tried on a failing boot: power the DSI
+ * (and with it the MIPI TX PHY) all the way down and up again.
+ *
+ * The boot path takes two references (mtk_dsi_ddp_start() from the CRTC and
+ * mtk_dsi_bridge_atomic_pre_enable()), so mtk_dsi_poweroff() alone returns
+ * early; dropping both is what makes phy_power_off() run, which unprepares the
+ * PHY's PLL clock - and only an unprepared->prepared transition makes the PHY
+ * driver write its PLL registers again.  v168_dsi_rekick() cannot do that.
+ */
+void v168_dsi_deep_restart(void)
+{
+	struct mtk_dsi *dsi = v168_dsi_g;
+	int taken, i, ret;
+
+	if (!dsi || dsi->refcount == 0)
+		return;
+
+	pr_warn("V168-DSI-DEEP begin refcount=%d enabled=%d\n", dsi->refcount,
+		dsi->enabled);
+
+	v168_dsi_probe_hs("pre-deep");
+
+	taken = dsi->refcount;
+
+	if (dsi->irq > 0)
+		disable_irq(dsi->irq);
+
+	for (i = 0; i < taken; i++)
+		mtk_dsi_poweroff(dsi);
+
+	dsi->enabled = false;
+
+	for (i = 0; i < taken; i++) {
+		ret = mtk_dsi_poweron(dsi);
+		if (ret < 0)
+			pr_warn("V168-DSI-DEEP poweron %d failed: %d\n", i, ret);
+	}
+
+	if (dsi->irq > 0)
+		enable_irq(dsi->irq);
+
+	pr_warn("V168-DSI-DEEP re-started, refcount=%d\n", dsi->refcount);
+	mtk_output_dsi_enable(dsi);
+
+	msleep(150);
+	v168_dsi_probe_hs("post-deep");
+	pr_warn("V168-DSI-DEEP done refcount=%d enabled=%d\n", dsi->refcount,
+		dsi->enabled);
 }
 
 static const struct mipi_dsi_host_ops mtk_dsi_ops = {
@@ -1238,6 +1590,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	irq_num = platform_get_irq(pdev, 0);
 	if (irq_num < 0)
 		return irq_num;
+	dsi->irq = irq_num;
 
 	init_waitqueue_head(&dsi->irq_wait_queue);
 

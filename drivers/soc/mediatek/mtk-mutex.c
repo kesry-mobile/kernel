@@ -916,6 +916,7 @@ int mtk_mutex_prepare(struct mtk_mutex *mutex)
 {
 	struct mtk_mutex_ctx *mtx = container_of(mutex, struct mtk_mutex_ctx,
 						 mutex[mutex->id]);
+	pr_debug("V168-TRACE mtk_mutex_prepare enter\n");
 	return clk_prepare_enable(mtx->clk);
 }
 EXPORT_SYMBOL_GPL(mtk_mutex_prepare);
