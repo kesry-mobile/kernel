@@ -737,6 +737,17 @@ config KEYBOARD_BCM
 	  To compile this driver as a module, choose M here: the
 	  module will be called bcm-keypad.
 
+config KEYBOARD_MTK_KPD_MT6735
+	tristate "MediaTek legacy keypad controller (MT6735)"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	depends on OF
+	help
+	  Say Y here to enable the legacy MediaTek keypad controller found on
+	  MT6735 and related SoCs.  This is the 16-bit KP_MEM register block at
+	  0x10003000, which is *not* compatible with the newer mt6779-keypad
+	  driver.  Keycodes come from the vendor-style mediatek,kpd-hw-init-map
+	  property.  To compile this driver as a module, choose M here.
+
 config KEYBOARD_MT6779
 	tristate "MediaTek Keypad Support"
 	depends on ARCH_MEDIATEK || COMPILE_TEST

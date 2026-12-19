@@ -54,6 +54,21 @@ static const struct mc3230_chip_info mc3510c_chip_info = {
 	.scale = 625000000,
 };
 
+/*
+ * Newer member of the same family (MediaTek's vendor driver names its i2c
+ * driver "MC3XXX" and calls the ids 0x20 / 0x22..0x2f "MCFM3X").  Registers and
+ * the 8-bit data path at 0x00..0x02 are identical to the MC3230; the vendor
+ * driver sets gain = 64 counts/g for these ids, and a board at rest reads 63
+ * counts per g (Android reports 9.5 m/s^2 for the same reading), so the scale
+ * is 9.80665 / 64.  The datasheet's "S10 (+-8 g, 10-bit) = 64 LSB/g" matches.
+ */
+static const struct mc3230_chip_info mc3xxx_chip_info = {
+	.name = "mc3xxx",
+	.chip_id = 0x23,
+	.product_code = 0x62,
+	.scale = 153229000,
+};
+
 #define MC3230_CHANNEL(reg, axis) {	\
 	.type = IIO_ACCEL,	\
 	.address = reg,	\
@@ -232,6 +247,7 @@ static DEFINE_SIMPLE_DEV_PM_OPS(mc3230_pm_ops, mc3230_suspend, mc3230_resume);
 static const struct i2c_device_id mc3230_i2c_id[] = {
 	{ .name = "mc3230", .driver_data = (kernel_ulong_t)&mc3230_chip_info },
 	{ .name = "mc3510c", .driver_data = (kernel_ulong_t)&mc3510c_chip_info },
+	{ .name = "mc3xxx", .driver_data = (kernel_ulong_t)&mc3xxx_chip_info },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, mc3230_i2c_id);
@@ -239,6 +255,7 @@ MODULE_DEVICE_TABLE(i2c, mc3230_i2c_id);
 static const struct of_device_id mc3230_of_match[] = {
 	{ .compatible = "mcube,mc3230", &mc3230_chip_info },
 	{ .compatible = "mcube,mc3510c", &mc3510c_chip_info },
+	{ .compatible = "mcube,mc3xxx", &mc3xxx_chip_info },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, mc3230_of_match);
