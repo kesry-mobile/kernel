@@ -164,6 +164,10 @@ static int mtk_cpufreq_set_voltage(struct mtk_cpu_dvfs_info *info, int vproc)
 	const struct mtk_cpufreq_platform_data *soc_data = info->soc_data;
 	int ret;
 
+	/* PORT(v168): without a proc supply there is nothing to scale. */
+	if (!info->proc_reg)
+		return 0;
+
 	if (info->need_voltage_tracking)
 		ret = mtk_cpufreq_voltage_tracking(info, vproc);
 	else
@@ -215,7 +219,10 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 
 	mutex_lock(&info->reg_lock);
 
-	if (unlikely(info->pre_vproc <= 0))
+	/* PORT(v168): frequency-only DVFS has no voltage to read back. */
+	if (!info->proc_reg)
+		pre_vproc = 0;
+	else if (unlikely(info->pre_vproc <= 0))
 		pre_vproc = regulator_get_voltage(info->proc_reg);
 	else
 		pre_vproc = info->pre_vproc;
@@ -420,15 +427,24 @@ static int mtk_cpu_dvfs_info_init(struct mtk_cpu_dvfs_info *info, int cpu)
 	info->proc_reg = regulator_get_optional(cpu_dev, "proc");
 	if (IS_ERR(info->proc_reg)) {
 		ret = PTR_ERR(info->proc_reg);
-		dev_err_probe(cpu_dev, ret,
-			      "cpu%d: failed to get proc regulator\n", cpu);
-		goto out_free_inter_clock;
-	}
-
-	ret = regulator_enable(info->proc_reg);
-	if (ret) {
-		dev_err_probe(cpu_dev, ret, "cpu%d: failed to enable vproc\n", cpu);
-		goto out_free_proc_reg;
+		/*
+		 * PORT(v168): a board whose CPU rail is not software controllable
+		 * still gets frequency-only DVFS instead of no cpufreq at all;
+		 * the rail then keeps whatever the bootloader left behind.
+		 */
+		if (ret != -ENODEV) {
+			dev_err_probe(cpu_dev, ret,
+				      "cpu%d: failed to get proc regulator\n", cpu);
+			goto out_free_inter_clock;
+		}
+		info->proc_reg = NULL;
+	} else {
+		ret = regulator_enable(info->proc_reg);
+		if (ret) {
+			dev_err_probe(cpu_dev, ret,
+				      "cpu%d: failed to enable vproc\n", cpu);
+			goto out_free_proc_reg;
+		}
 	}
 
 	/* Both presence and absence of sram regulator are valid cases. */
@@ -542,10 +558,13 @@ out_free_sram_reg:
 		regulator_put(info->sram_reg);
 
 out_disable_proc_reg:
-	regulator_disable(info->proc_reg);
+	/* PORT(v168): proc_reg may be absent (frequency-only DVFS). */
+	if (info->proc_reg)
+		regulator_disable(info->proc_reg);
 
 out_free_proc_reg:
-	regulator_put(info->proc_reg);
+	if (info->proc_reg)
+		regulator_put(info->proc_reg);
 
 out_free_inter_clock:
 	clk_put(info->inter_clk);
@@ -562,8 +581,11 @@ out_put_cci_dev:
 
 static void mtk_cpu_dvfs_info_release(struct mtk_cpu_dvfs_info *info)
 {
-	regulator_disable(info->proc_reg);
-	regulator_put(info->proc_reg);
+	/* PORT(v168): proc_reg may be absent (frequency-only DVFS). */
+	if (info->proc_reg) {
+		regulator_disable(info->proc_reg);
+		regulator_put(info->proc_reg);
+	}
 	if (info->sram_reg) {
 		regulator_disable(info->sram_reg);
 		regulator_put(info->sram_reg);
@@ -691,6 +713,20 @@ static const struct mtk_cpufreq_platform_data mt2701_platform_data = {
 	.ccifreq_supported = false,
 };
 
+/*
+ * PORT(v168): MT6735 / MT6737 / MT6737T.  The CPU cluster is powered by the
+ * MT6328 BUCK_VPROC rail.  These are the vendor's PTP-nominal voltages, whose
+ * maximum (1.25 V) is what the 1.443 GHz OPP needs; the binary is 6.25 mV per
+ * step starting at 600 mV.
+ */
+static const struct mtk_cpufreq_platform_data mt6735_platform_data = {
+	.min_volt_shift = 100000,
+	.max_volt_shift = 200000,
+	.proc_max_volt = 1250000,
+	.sram_min_volt = 0,
+	.sram_max_volt = 1250000,
+	.ccifreq_supported = false,
+};
 static const struct mtk_cpufreq_platform_data mt7622_platform_data = {
 	.min_volt_shift = 100000,
 	.max_volt_shift = 200000,
@@ -747,6 +783,8 @@ static const struct mtk_cpufreq_platform_data mt8516_platform_data = {
 static const struct of_device_id mtk_cpufreq_machines[] __initconst __maybe_unused = {
 	{ .compatible = "mediatek,mt2701", .data = &mt2701_platform_data },
 	{ .compatible = "mediatek,mt2712", .data = &mt2701_platform_data },
+	/* PORT(v168): MT6735 as found in the V168 / Q5C62Q. */
+	{ .compatible = "mediatek,mt6735", .data = &mt6735_platform_data },
 	{ .compatible = "mediatek,mt7622", .data = &mt7622_platform_data },
 	{ .compatible = "mediatek,mt7623", .data = &mt7623_platform_data },
 	{ .compatible = "mediatek,mt7988a", .data = &mt7988_platform_data },

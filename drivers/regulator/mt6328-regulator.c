@@ -311,13 +311,68 @@ static const struct regulator_ops mt6328_volt_fixed_ops = {
 	.get_mode = mt6328_ldo_table_get_mode,
 };
 
+/*
+ * PORT(v168): the MT6328 gives the CPU rail three voltage selectors and the
+ * PMIC picks one of them from VPROC_VOSEL_CTRL (CON7 bit 1) and the state it
+ * is in: VPROC_VOSEL (CON11), VPROC_VOSEL_ON (CON12, what the vendor's CPU
+ * DVFS uses) and VPROC_VOSEL_SLEEP (CON13).  This board leaves CON7 bit 1
+ * clear, which upstream reads as "use the software selector" while the
+ * vendor's phase tables use the same bit to switch between the normal and the
+ * sleep selector.  Writing the target selector to all three removes the
+ * ambiguity: whichever selector the PMIC ends up using, the rail follows the
+ * OPP.  Mirroring into CON13 is harmless here because this port has no CPU
+ * idle states at all (PSCI 0.1), so the sleep selector is never used to save
+ * power.
+ */
+static int mt6328_vproc_set_voltage_sel(struct regulator_dev *rdev,
+					unsigned int sel)
+{
+	struct mt6328_regulator_info *info = rdev_get_drvdata(rdev);
+	int ret;
+
+	ret = regulator_set_voltage_sel_regmap(rdev, sel);
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(rdev->regmap, MT6328_VPROC_CON11,
+				 info->desc.vsel_mask, sel);
+	if (ret)
+		return ret;
+
+	return regmap_update_bits(rdev->regmap, MT6328_VPROC_CON13,
+				  info->desc.vsel_mask, sel);
+}
+
+static const struct regulator_ops mt6328_vproc_ops = {
+	.list_voltage = regulator_list_voltage_linear_range,
+	.map_voltage = regulator_map_voltage_linear_range,
+	.set_voltage_sel = mt6328_vproc_set_voltage_sel,
+	.get_voltage_sel = regulator_get_voltage_sel_regmap,
+	.set_voltage_time_sel = regulator_set_voltage_time_sel,
+	.enable = regulator_enable_regmap,
+	.disable = regulator_disable_regmap,
+	.is_enabled = regulator_is_enabled_regmap,
+	.get_status = mt6328_get_status,
+};
+
 /* The array is indexed by id(MT6328_ID_XXX) */
 static struct mt6328_regulator_info mt6328_regulators[] = {
 	MT6328_BUCK("buck_vpa", VPA, 500000, 3650000, 50000,
 		buck_volt_range1, MT6328_VPA_CON9, MT6328_VPA_CON11, 0x3f,
 		MT6328_VPA_CON12, MT6328_VPA_CON7),
+	/*
+	 * PORT(v168): the voltage of the CPU rail lives in
+	 * MT6328_VPROC_VOSEL_ON (CON12), which is the register the vendor's
+	 * CPU DVFS writes and reads back (mt_cpufreq.c,
+	 * _mt_cpufreq_set_cur_volt()/_mt_cpufreq_get_cur_volt()).  Upstream
+	 * pointed the software selector at MT6328_VPA_CON11 (0x0666, another
+	 * regulator's register) instead, so every read reported 600 mV and
+	 * every regulator_set_voltage() call for this rail went nowhere.
+	 * The rail's other two selectors are kept in sync by
+	 * mt6328_vproc_ops below.
+	 */
 	MT6328_BUCK("buck_vproc", VPROC, 600000, 1393750, 6250,
-		buck_volt_range2, MT6328_VPROC_CON9, MT6328_VPA_CON11, 0x7f,
+		buck_volt_range2, MT6328_VPROC_CON9, MT6328_VPROC_CON12, 0x7f,
 		MT6328_VPROC_CON12, MT6328_VPROC_CON7),
 	MT6328_BUCK("buck_vcore1", VCORE1, 600000, 1393750, 6250,
 		buck_volt_range2, MT6328_VCORE1_CON9, MT6328_VCORE1_CON11, 0x7f,
@@ -442,6 +497,9 @@ static int mt6328_regulator_probe(struct platform_device *pdev)
 	/* Query buck controller to select activated voltage register part */
 	if (mt6328_set_buck_vosel_reg(pdev))
 		return -EIO;
+
+	/* PORT(v168): see mt6328_vproc_ops for why only this rail differs. */
+	mt6328_regulators[MT6328_ID_VPROC].desc.ops = &mt6328_vproc_ops;
 
 	for (i = 0; i < MT6328_MAX_REGULATOR; i++) {
 		config.dev = &pdev->dev;

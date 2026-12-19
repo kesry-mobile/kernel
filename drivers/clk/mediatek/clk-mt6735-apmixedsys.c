@@ -12,6 +12,10 @@
 #include <dt-bindings/clock/mediatek,mt6735-apmixedsys.h>
 
 #define AP_PLL_CON_5		0x014
+
+/* PORT(v168): MAINPLL -> CPU core clock gate. */
+#define AP_PLL_CON2		0x008
+#define MAINPLL_CORE_CK_CG_EN	BIT(5)
 #define ARMPLL_CON0		0x200
 #define ARMPLL_CON1		0x204
 #define ARMPLL_PWR_CON0		0x20c
@@ -44,6 +48,22 @@
 
 #define CON0_RST_BAR		BIT(24)
 
+/*
+ * PORT(v168): the PLL() macro below leaves .fmin/.fmax at zero, and
+ * mtk_pll_calc_values() starts with
+ *
+ *	if (freq > pll->data->fmax)
+ *		freq = pll->data->fmax;
+ *
+ * so every clk_set_rate() on a PLL of this SoC - including ARMPLL once
+ * cpufreq starts scaling the CPU - would be clamped to 0 Hz and program the
+ * PLL to zero.  MT6735 PLLs run with a 1.0 - 2.6 GHz VCO: the lower bound is
+ * what the post divider is picked against, the upper bound only rejects
+ * absurd requests.
+ */
+#define MT6735_PLL_FMIN		(1000 * MHZ)
+#define MT6735_PLL_FMAX		(2600ULL * MHZ)
+
 #define PLL(_id, _name, _reg, _pwr_reg, _en_mask, _rst_bar_mask,	\
 	    _pd_reg, _pd_shift, _tuner_reg, _tuner_en_reg,		\
 	    _tuner_en_bit, _pcw_reg, _pcwbits, _flags) {		\
@@ -62,6 +82,9 @@
 		.pcw_reg = _pcw_reg,					\
 		.pcw_chg_reg = _pcw_reg,				\
 		.pcwbits = _pcwbits,					\
+		/* PORT(v168): see MT6735_PLL_FMIN/FMAX above. */	\
+		.fmin = MT6735_PLL_FMIN,			\
+		.fmax = MT6735_PLL_FMAX,			\
 		.flags = _flags,					\
 	}
 
@@ -87,6 +110,17 @@ static int clk_mt6735_apmixed_probe(struct platform_device *pdev)
 	base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(base))
 		return PTR_ERR(base);
+
+	/*
+	 * PORT(v168): cpufreq re-parents the CPU clock from ARMPLL to MAINPLL
+	 * while it reprograms ARMPLL (see drivers/cpufreq/mediatek-cpufreq.c).
+	 * The MAINPLL branch that feeds the CPU cores has its own clock gate;
+	 * without it the CPU loses its clock the instant the mux selects
+	 * MAINPLL.  The vendor driver toggles this bit around every transition,
+	 * keeping it enabled only costs a little power.
+	 */
+	writel(readl(base + AP_PLL_CON2) | MAINPLL_CORE_CK_CG_EN,
+	       base + AP_PLL_CON2);
 
 	clk_data = mtk_devm_alloc_clk_data(&pdev->dev, ARRAY_SIZE(apmixedsys_plls));
 	if (!clk_data)

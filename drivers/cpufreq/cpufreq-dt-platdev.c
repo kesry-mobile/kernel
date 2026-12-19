@@ -131,6 +131,8 @@ static const struct of_device_id blocklist[] __initconst = {
 	{ .compatible = "marvell,armadaxp", },
 
 	{ .compatible = "mediatek,mt2701", },
+	/* PORT(v168): MT6735 uses mediatek-cpufreq, keep cpufreq-dt away. */
+	{ .compatible = "mediatek,mt6735", },
 	{ .compatible = "mediatek,mt2712", },
 	{ .compatible = "mediatek,mt7622", },
 	{ .compatible = "mediatek,mt7623", },
