@@ -49,6 +49,17 @@
 
 #define INT_MUTEX				BIT(1)
 
+#define MT6735_MUTEX_MOD_DISP_OVL		6
+#define MT6735_MUTEX_MOD_DISP_RDMA0		7
+#define MT6735_MUTEX_MOD_DISP_RDMA1		8
+#define MT6735_MUTEX_MOD_DISP_WDMA		9
+#define MT6735_MUTEX_MOD_DISP_CCORR		10
+#define MT6735_MUTEX_MOD_DISP_COLOR		11
+#define MT6735_MUTEX_MOD_DISP_AAL		12
+#define MT6735_MUTEX_MOD_DISP_GAMMA		13
+#define MT6735_MUTEX_MOD_DISP_DITHER		14
+#define MT6735_MUTEX_MOD_DISP_PWM		16
+
 #define MT8186_MUTEX_MOD_DISP_OVL0		0
 #define MT8186_MUTEX_MOD_DISP_OVL0_2L		1
 #define MT8186_MUTEX_MOD_DISP_RDMA0		2
@@ -397,6 +408,19 @@ static const u8 mt2712_mutex_mod[DDP_COMPONENT_ID_MAX] = {
 	[DDP_COMPONENT_WDMA1] = MT2712_MUTEX_MOD_DISP_WDMA1,
 };
 
+static const u8 mt6735_mutex_mod[DDP_COMPONENT_ID_MAX] = {
+	[DDP_COMPONENT_OVL0] = MT6735_MUTEX_MOD_DISP_OVL,
+	[DDP_COMPONENT_RDMA0] = MT6735_MUTEX_MOD_DISP_RDMA0,
+	[DDP_COMPONENT_RDMA1] = MT6735_MUTEX_MOD_DISP_RDMA1,
+	[DDP_COMPONENT_WDMA0] = MT6735_MUTEX_MOD_DISP_WDMA,
+	[DDP_COMPONENT_CCORR] = MT6735_MUTEX_MOD_DISP_CCORR,
+	[DDP_COMPONENT_COLOR0] = MT6735_MUTEX_MOD_DISP_COLOR,
+	[DDP_COMPONENT_AAL0] = MT6735_MUTEX_MOD_DISP_AAL,
+	[DDP_COMPONENT_GAMMA] = MT6735_MUTEX_MOD_DISP_GAMMA,
+	[DDP_COMPONENT_DITHER0] = MT6735_MUTEX_MOD_DISP_DITHER,
+	[DDP_COMPONENT_PWM0] = MT6735_MUTEX_MOD_DISP_PWM,
+};
+
 static const u8 mt8167_mutex_mod[DDP_COMPONENT_ID_MAX] = {
 	[DDP_COMPONENT_AAL0] = MT8167_MUTEX_MOD_DISP_AAL,
 	[DDP_COMPONENT_CCORR] = MT8167_MUTEX_MOD_DISP_CCORR,
@@ -671,6 +695,13 @@ static const u16 mt2712_mutex_sof[DDP_MUTEX_SOF_MAX] = {
 	[MUTEX_SOF_DSI3] = MUTEX_SOF_DSI3,
 };
 
+static const u16 mt6735_mutex_sof[DDP_MUTEX_SOF_MAX] = {
+	[MUTEX_SOF_SINGLE_MODE] = MUTEX_SOF_SINGLE_MODE,
+	[MUTEX_SOF_DSI0] = MUTEX_SOF_DSI0,
+	[MUTEX_SOF_DSI1] = MUTEX_SOF_DSI1,
+	[MUTEX_SOF_DPI0] = MUTEX_SOF_DPI0,
+};
+
 static const u16 mt6795_mutex_sof[DDP_MUTEX_SOF_MAX] = {
 	[MUTEX_SOF_SINGLE_MODE] = MUTEX_SOF_SINGLE_MODE,
 	[MUTEX_SOF_DSI0] = MUTEX_SOF_DSI0,
@@ -743,6 +774,13 @@ static const struct mtk_mutex_data mt2712_mutex_driver_data = {
 	.mutex_sof = mt2712_mutex_sof,
 	.mutex_mod_reg = MT2701_MUTEX0_MOD0,
 	.mutex_mod1_reg = MT2701_MUTEX0_MOD1,
+	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
+};
+
+static const struct mtk_mutex_data mt6735_mutex_driver_data = {
+	.mutex_mod = mt6735_mutex_mod,
+	.mutex_sof = mt6735_mutex_sof,
+	.mutex_mod_reg = MT2701_MUTEX0_MOD0,
 	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
 };
 
@@ -849,6 +887,9 @@ struct mtk_mutex *mtk_mutex_get(struct device *dev)
 {
 	struct mtk_mutex_ctx *mtx = dev_get_drvdata(dev);
 	int i;
+
+	if (!mtx)
+		return ERR_PTR(-EPROBE_DEFER);
 
 	for (i = 0; i < MTK_MUTEX_MAX_HANDLES; i++)
 		if (!mtx->mutex[i].claimed) {
@@ -1133,6 +1174,7 @@ static int mtk_mutex_probe(struct platform_device *pdev)
 static const struct of_device_id mutex_driver_dt_match[] = {
 	{ .compatible = "mediatek,mt2701-disp-mutex", .data = &mt2701_mutex_driver_data },
 	{ .compatible = "mediatek,mt2712-disp-mutex", .data = &mt2712_mutex_driver_data },
+	{ .compatible = "mediatek,mt6735-disp-mutex", .data = &mt6735_mutex_driver_data },
 	{ .compatible = "mediatek,mt6795-disp-mutex", .data = &mt6795_mutex_driver_data },
 	{ .compatible = "mediatek,mt8167-disp-mutex", .data = &mt8167_mutex_driver_data },
 	{ .compatible = "mediatek,mt8173-disp-mutex", .data = &mt8173_mutex_driver_data },

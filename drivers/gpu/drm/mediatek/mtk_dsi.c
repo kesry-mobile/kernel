@@ -667,6 +667,9 @@ static s32 mtk_dsi_switch_to_cmd_mode(struct mtk_dsi *dsi, u8 irq_flag, u32 t)
 	mtk_dsi_set_cmd_mode(dsi);
 	struct drm_device *drm = dsi->bridge.dev;
 
+	/* Start DSI engine to initiate mode switch */
+	mtk_dsi_start(dsi);
+
 	if (!mtk_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
 		drm_err(drm, "failed to switch cmd mode\n");
 		return -ETIME;
@@ -770,7 +773,6 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	 */
 	mtk_dsi_stop(dsi);
 
-	mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
 	mtk_dsi_reset_engine(dsi);
 	mtk_dsi_lane0_ulp_mode_enter(dsi);
 	mtk_dsi_clk_ulp_mode_enter(dsi);
@@ -1136,9 +1138,12 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if (dsi_mode & MODE) {
 		mtk_dsi_stop(dsi);
-		ret = mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
+		ret = mtk_dsi_switch_to_cmd_mode(dsi, CMD_DONE_INT_FLAG |
+						 VM_DONE_INT_FLAG, 500);
 		if (ret)
 			goto restore_dsi_mode;
+
+		mtk_dsi_stop(dsi);
 	}
 
 	if (MTK_DSI_HOST_IS_READ(msg->type))
@@ -1150,6 +1155,11 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	if (ret)
 		goto restore_dsi_mode;
 
+	/*
+	 * Writes in video mode: restore video mode and report the number of
+	 * bytes written (upstream 7.3.9 behaviour; the community MT6735 tree
+	 * returned 0 here and left the engine stopped).
+	 */
 	if (!MTK_DSI_HOST_IS_READ(msg->type)) {
 		recv_cnt = msg->tx_len;
 		goto restore_dsi_mode;
@@ -1182,6 +1192,8 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 
 	drm_info(drm, "dsi get %zd byte data from the panel address(0x%x)\n",
 		 recv_cnt, *((u8 *)(msg->tx_buf)));
+
+	return recv_cnt;
 
 restore_dsi_mode:
 	if (dsi_mode & MODE) {
@@ -1239,26 +1251,24 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (irq_num < 0)
 		return irq_num;
 
+	init_waitqueue_head(&dsi->irq_wait_queue);
+
+	ret = devm_request_irq(&pdev->dev, irq_num, mtk_dsi_irq,
+			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), dsi);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret, "Failed to request DSI irq\n");
+
+	dsi->bridge.of_node = dev->of_node;
+	dsi->bridge.type = DRM_MODE_CONNECTOR_DSI;
+
 	dsi->host.ops = &mtk_dsi_ops;
 	dsi->host.dev = dev;
-
-	init_waitqueue_head(&dsi->irq_wait_queue);
 
 	platform_set_drvdata(pdev, dsi);
 
 	ret = mipi_dsi_host_register(&dsi->host);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Failed to register DSI host\n");
-
-	ret = devm_request_irq(&pdev->dev, irq_num, mtk_dsi_irq,
-			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), dsi);
-	if (ret) {
-		mipi_dsi_host_unregister(&dsi->host);
-		return dev_err_probe(&pdev->dev, ret, "Failed to request DSI irq\n");
-	}
-
-	dsi->bridge.of_node = dev->of_node;
-	dsi->bridge.type = DRM_MODE_CONNECTOR_DSI;
 
 	return 0;
 }
