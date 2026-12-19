@@ -2756,6 +2756,12 @@ config SND_SOC_ML26124
 	tristate
 	depends on I2C
 
+config SND_SOC_MT6328
+	tristate "MediaTek MT6328 Codec"
+	help
+	  Enable support for the platform which uses MT6328 as
+	  external codec device.
+
 config SND_SOC_MT6351
 	tristate "MediaTek MT6351 Codec"
 
