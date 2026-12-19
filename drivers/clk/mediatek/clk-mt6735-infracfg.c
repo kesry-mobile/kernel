@@ -82,7 +82,6 @@ static const struct mtk_clk_rst_desc infracfg_resets = {
 static const struct mtk_clk_desc infracfg_clks = {
 	.clks = infracfg_gates,
 	.num_clks = ARRAY_SIZE(infracfg_gates),
-
 	.rst_desc = &infracfg_resets
 };
 

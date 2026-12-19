@@ -19,11 +19,14 @@ extern const struct cpu_operations smp_spin_table_ops;
 extern const struct cpu_operations acpi_parking_protocol_ops;
 #endif
 extern const struct cpu_operations cpu_psci_ops;
+/* PORT(v168): MT6735 多核支持，见 drivers/soc/mediatek/mt6735-v168-smp.c */
+extern const struct cpu_operations v168_mtk_cpu_ops;
 
 static const struct cpu_operations *cpu_ops[NR_CPUS] __ro_after_init;
 
 static const struct cpu_operations *const dt_supported_cpu_ops[] __initconst = {
 	&smp_spin_table_ops,
+	&v168_mtk_cpu_ops,
 	&cpu_psci_ops,
 	NULL,
 };
