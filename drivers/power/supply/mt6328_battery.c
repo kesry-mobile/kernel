@@ -1419,8 +1419,20 @@ static enum power_supply_property mt6328_battery_props[] = {
 	POWER_SUPPLY_PROP_MANUFACTURER,
 };
 
+/*
+ * PORT(v168) 2026-12-20: the periodic status dump (two dev_info lines every poll) is
+ * noise on the initramfs console — default off.  Enable with
+ *   mt6328_battery.log_status=1   (or echo 1 > /sys/module/mt6328_battery/parameters/log_status)
+ * The same numbers are always available through the power_supply sysfs attributes.
+ */
+static bool log_status;
+module_param(log_status, bool, 0644);
+MODULE_PARM_DESC(log_status, "print the periodic battery/soc status lines (default 0: silent)");
+
 static void mt6328_battery_log(struct mt6328_battery *batt)
 {
+	if (!log_status)
+		return;
 	dev_info(batt->dev,
 		 "battery %u.%03u V (raw %u), %d%%, %s, charger %s, %d mA (fg raw %u trim %u), %d C (batsns %u mV, isense %u mV, baton %u mV / %u Ohm)\n",
 		 batt->voltage_uv / 1000000, batt->voltage_uv % 1000000 / 1000,
