@@ -74,7 +74,7 @@
 		 * device in mtk_iommu_def_domain_type(), so it no longer depends
 		 * on a global command line switch.
 		 */
-		zimage64,cmdline-override = "console=tty0 console=ttyGS0 loglevel=7 keep_bootcon printk.time=0 panic=10 consoleblank=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused mtk_wdt.nowayout=1 AUTO_REBOOT=1800";
+		zimage64,cmdline-override = "console=tty0 console=ttyGS0 loglevel=7 keep_bootcon printk.time=0 panic=10 consoleblank=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused mtk_wdt.nowayout=1";
 
 		/* marker used by the shim payload diagnostic */
 		v168-marker = "V168-DTB-MARKER";
