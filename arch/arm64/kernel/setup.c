@@ -47,7 +47,6 @@
 #include <asm/scs.h>
 #include <asm/sections.h>
 #include <asm/setup.h>
-#include <asm/v168_marker.h>
 #include <asm/smp_plat.h>
 #include <asm/cacheflush.h>
 #include <asm/tlbflush.h>
@@ -333,9 +332,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	arm64_memblock_init();
 
 	paging_init();
-
-	/* V168 启动调试：屏幕填白 = 内核已跑到 setup_arch/paging_init 之后 */
-	v168_fb_color(V168_COLOR_WHITE);
 
 	acpi_table_upgrade();
 
