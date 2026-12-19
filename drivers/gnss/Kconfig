@@ -65,4 +65,23 @@ config GNSS_USB
 
 	  If unsure, say N.
 
+config GNSS_MTK_CONNSYS
+	tristate "MediaTek MT6735 CONNSYS GNSS support"
+	depends on GNSS
+	depends on MTK_COMBO
+	help
+	  Say Y here if you want to use the GNSS receiver that is integrated
+	  into MediaTek's connectivity subsystem (CONNSYS, the WiFi/BT/GPS/FM
+	  combo of SoCs such as the MT6735).
+
+	  The receiver is reached through the MTK WMT/STP connectivity stack
+	  (the same transport Bluetooth and WiFi use) and is exposed through
+	  the GNSS subsystem as /dev/gnss0.  MTK's GNSS firmware protocol is
+	  handled in userspace.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gnss-mtk-connsys.
+
+	  If unsure, say N.
+
 endif # GNSS
