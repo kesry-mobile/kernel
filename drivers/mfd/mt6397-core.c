@@ -157,6 +157,16 @@ static const struct mfd_cell mt6328_devs[] = {
 		.num_resources = ARRAY_SIZE(mt6328_keys_resources),
 		.resources = mt6328_keys_resources,
 		.of_compatible = "mediatek,mt6328-keys"
+	}, {
+		/* PORT(v168): battery monitor on the PMIC AUXADC, exposed
+		 * through the standard mainline power_supply interface.
+		 */
+		.name = "mt6328-battery",
+		.of_compatible = "mediatek,mt6328-battery"
+	}, {
+		/* PORT(v168): MT6328 audio codec, see sound/soc/codecs/mt6328.c */
+		.name = "mt6328-sound",
+		.of_compatible = "mediatek,mt6328-sound"
 	},
 };
 
