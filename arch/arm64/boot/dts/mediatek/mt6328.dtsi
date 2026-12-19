@@ -33,6 +33,10 @@
 			};
 		};
 
+		mt6328_snd: mt6328-sound {
+			compatible = "mediatek,mt6328-sound";
+		};
+
 		mt6328_regulator: regulators {
 			compatible = "mediatek,mt6328-regulator";
 

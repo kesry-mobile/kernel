@@ -416,7 +416,6 @@
 		toprgu: reset-controller@10212000 {
 			compatible = "mediatek,mt6735-wdt";
 			reg = <0 0x10212000 0 0x1000>;
-			interrupts = <GIC_SPI 128 IRQ_TYPE_LEVEL_LOW>;
 			timeout-sec = <10>;
 			#reset-cells = <1>;
 		};
@@ -622,6 +621,40 @@
 			};
 		};
 
+		afe: audio-controller@11220000 {
+			compatible = "mediatek,mt6735-afe";
+			reg = <0 0x11220000 0 0x1000>;
+			interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_LOW>;
+
+			clocks = <&infracfg CLK_INFRA_AUDIO>,
+				 <&topckgen CLK_TOP_AUDIO_SEL>,
+				 <&topckgen CLK_TOP_AUDINTBUS_SEL>,
+				 <&topckgen CLK_TOP_AUD1_SEL>,
+				 <&topckgen CLK_TOP_AUD2_SEL>,
+				 <&apmixedsys CLK_APMIXED_APLL1>,
+				 <&apmixedsys CLK_APMIXED_APLL2>,
+				 <&clk26m>,
+				 <&clk26m>;
+			clock-names = "infra_sys_audio_clk",
+				      "top_mux_audio",
+				      "top_mux_aud_intbus",
+				      "top_mux_aud1",
+				      "top_mux_aud2",
+				      "apll1",
+				      "apll2",
+				      "top_clk26m_clk",
+				      /* MTKAIF runs off the 26 MHz crystal; the
+				       * SND_SOC_DAPM_CLOCK_SUPPLY("mtkaif_26m_clk")
+				       * widget inherited from mt6797 looks it up by
+				       * this name on the AFE device.
+				       */
+				      "mtkaif_26m_clk";
+
+			#sound-dai-cells = <0>;
+
+			status = "disabled";
+		};
+
 		mmc0: mmc@11230000 {
 			compatible = "mediatek,mt6735-mmc";
 			reg = <0 0x11230000 0 0x1000>;
@@ -702,6 +735,15 @@
 
 			clocks = <&topckgen CLK_TOP_MM_SEL>;
 
+			/*
+			 * PORT(v168): the DISP power domain was missing here (unlike
+			 * mt8173.dtsi).  Without it the mmsys clock driver enables the
+			 * display gates while the MM power domain is still off, and
+			 * every downstream DDP node that does declare
+			 * MT6735_POWER_DOMAIN_DIS cannot be powered on.
+			 */
+			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
+
 			#clock-cells = <1>;
 			#reset-cells = <1>;
 		};
@@ -775,7 +817,14 @@
 
 			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
 
-			resets = <&mmsys MT6735_MM_RST0_DSI>;
+			/*
+			 * PORT(v168): the mmsys reset written here (0x14000140) must not
+			 * be touched before the MM (DIS) power domain and its clocks are
+			 * running - doing so hangs the AXI bus and freezes the SoC with no
+			 * panic at all (found with the V168-TRACE markers in k63).  The DSI
+			 * engine is reset by mtk_dsi_poweron() instead, and LK has already
+			 * brought the DSI up before Linux starts.
+			 */
 
 			phys = <&mipi_tx>;
 			phy-names = "dphy";

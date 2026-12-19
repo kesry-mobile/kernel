@@ -182,3 +182,6 @@ DTC_FLAGS_mt7988a-bananapi-bpi-r4-2g5 := -@
 DTC_FLAGS_mt7988a-bananapi-bpi-r4-pro-4e := -@
 DTC_FLAGS_mt7988a-bananapi-bpi-r4-pro-8x := -@
 DTC_FLAGS_mt8395-radxa-nio-12l := -@
+
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6735-v168-min.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += v168.dtb
