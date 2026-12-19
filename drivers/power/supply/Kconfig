@@ -201,6 +201,18 @@ config BATTERY_LENOVO_YOGA_C630
 	  To compile the driver as a module, choose M here: the module will be
 	  called lenovo_yoga_c630_battery.
 
+config BATTERY_MT6328
+	tristate "MediaTek MT6328 PMIC battery monitor"
+	depends on MFD_MT6397 || COMPILE_TEST
+	help
+	  Say Y to enable support for the battery voltage monitor built into
+	  the MediaTek MT6328 PMIC (used by the MT6735/MT6737 SoCs).  It
+	  reports the battery voltage measured by the PMIC's AUXADC and the
+	  charger detect line through the standard power supply class.
+
+	  To compile the driver as a module, choose M here: the module will be
+	  called mt6328_battery.
+
 config BATTERY_PMU
 	tristate "Apple PMU battery"
 	depends on PPC32 && ADB_PMU
@@ -1201,5 +1213,17 @@ config MACSMC_POWER
 	  power supply framework.
 
 	  Say Y or M here if you have an Apple Silicon based Mac.
+
+config CHARGER_NCP1854
+	tristate "ON Semiconductor NCP1854 battery charger"
+	depends on I2C
+	depends on REGULATOR
+	select REGMAP_I2C
+	help
+	  Say Y to enable support for the ON Semiconductor NCP1854 switching
+	  battery charger, as found on the MT6735 based V168 / Q5C62Q
+	  (PORT(v168)).  The chip is programmed over I2C and reports charge
+	  status, fault state and the programmable limits through the power
+	  supply class.
 
 endif # POWER_SUPPLY

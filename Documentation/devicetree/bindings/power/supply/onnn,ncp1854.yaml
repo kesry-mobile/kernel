@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/onnn,ncp1854.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: ON Semiconductor NCP1854 switching battery charger
+
+maintainers:
+  - V168 port <v168@example.invalid>
+
+description: |
+  The NCP1854 is a single-cell Li-Ion switching charger with an I2C control
+  interface and a 5 V reverse boost for USB OTG.  It has no BC1.2 detector of
+  its own, so the port type is either inferred by the driver (an enumerated
+  USB host means SDP, otherwise DCP) or left to a future BC1.2 provider.
+
+  The chip is programmed entirely over I2C: charge enable, charge current,
+  input current limit, end-of-charge current, weak-charge current, the
+  regulation voltage and the input-current-loop behaviour (AICL).
+
+properties:
+  compatible:
+    const: onnn,ncp1854
+
+  reg:
+    maxItems: 1
+
+  constant-charge-voltage-max-microvolt:
+    description: |
+      End-of-charge regulation voltage (CTRL_VBAT, 3.3 V + 25 mV * n).
+      The vendor stack on this board terminates at 4.20 V.
+    enum: [3300000, 3325000, 3350000, 3375000, 3400000, 3425000, 3450000,
+           3475000, 3500000, 3525000, 3550000, 3575000, 3600000, 3625000,
+           3650000, 3675000, 3700000, 3725000, 3750000, 3775000, 3800000,
+           3825000, 3850000, 3875000, 3900000, 3925000, 3950000, 3975000,
+           4000000, 4025000, 4050000, 4075000, 4100000, 4125000, 4150000,
+           4175000, 4200000, 4225000, 4250000, 4275000, 4300000, 4325000,
+           4350000, 4375000, 4400000, 4425000, 4450000, 4475000]
+
+  constant-charge-current-max-microamp:
+    description: |
+      Fast-charge current (ICHG).  The register is 450 mA at code 0 and
+      400 + 100 * n mA for code n, so the driver rounds down to the nearest
+      representable value.
+    minimum: 450000
+    maximum: 3500000
+
+  input-current-limit-microamp:
+    description: |
+      Legacy single input current limit.  When present and different from the
+      500 mA default it is used as the DCP budget (a dedicated charger).
+    minimum: 100000
+
+  input-current-limit-sdp-microamp:
+    description: Input current limit for a standard downstream port (PC).
+    default: 500000
+    minimum: 100000
+    maximum: 3500000
+
+  input-current-limit-cdp-microamp:
+    description: Input current limit for a charging downstream port.
+    default: 1000000
+    minimum: 100000
+    maximum: 3500000
+
+  input-current-limit-dcp-microamp:
+    description: Input current limit for a dedicated charging port.
+    default: 1500000
+    minimum: 100000
+    maximum: 3500000
+
+  min-charge-temperature-celsius:
+    description: |
+      Lowest cell temperature at which charging is allowed.  Charging is
+      resumed 6 degrees above this value (vendor behaviour).
+    default: 0
+
+  max-charge-temperature-celsius:
+    description: |
+      Highest cell temperature at which charging is allowed.  Charging is
+      resumed 3 degrees below this value (vendor behaviour).
+    default: 50
+
+  otg:
+    type: object
+    $ref: /schemas/regulator/regulator.yaml#
+    unevaluatedProperties: false
+    description: |
+      5 V reverse boost for USB OTG host mode, exposed as a regulator so the
+      USB role switch can enable it while the port is a host.
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        charger@36 {
+            compatible = "onnn,ncp1854";
+            reg = <0x36>;
+
+            constant-charge-voltage-max-microvolt = <4200000>;
+            constant-charge-current-max-microamp = <1000000>;
+            input-current-limit-sdp-microamp = <500000>;
+            input-current-limit-cdp-microamp = <1000000>;
+            input-current-limit-dcp-microamp = <1500000>;
+            min-charge-temperature-celsius = <0>;
+            max-charge-temperature-celsius = <50>;
+
+            otg {
+                regulator-name = "ncp1854_otg";
+                regulator-min-microvolt = <5000000>;
+                regulator-max-microvolt = <5000000>;
+            };
+        };
+    };

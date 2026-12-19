@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/mediatek,mt6328-battery.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6328 PMIC battery monitor
+
+maintainers:
+  - V168 port <v168@example.invalid>
+
+description: |
+  The MT6328 PMIC measures the pack voltage and temperature through its
+  AUXADC block and the charge/discharge current through its FGADC (hardware
+  coulomb counter).  The node is a child of the PMIC MFD device and is the
+  power_supply that reports the pack state; the cell parameters (design
+  capacity, voltage window, termination current) come from a phandle to a
+  simple-battery node.
+
+  This binding is specific to the MediaTek vendor MFD layout: the PMIC node
+  itself is described by the generic "mediatek,mt6328" MFD binding and this
+  cell only carries the battery-specific wiring.
+
+properties:
+  compatible:
+    const: mediatek,mt6328-battery
+
+  monitored-battery:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: |
+      Phandle to a battery description node (upstream "simple-battery",
+      power/supply/simple-battery.yaml).  When absent the driver falls back
+      to values measured for the V168 pack (2300 mAh design, 3.4-4.2 V).
+
+required:
+  - compatible
+
+additionalProperties: false
+
+examples:
+  - |
+    pmic {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        battery {
+            compatible = "mediatek,mt6328-battery";
+            monitored-battery = <&battery_model>;
+        };
+    };
+
+    battery_model: battery {
+        compatible = "simple-battery";
+        device-chemistry = "lithium-ion";
+        charge-full-design-microamp-hours = <2300000>;
+        voltage-min-design-microvolt = <3400000>;
+        voltage-max-design-microvolt = <4200000>;
+        charge-term-current-microamp = <250000>;
+    };
