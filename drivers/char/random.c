@@ -739,7 +739,9 @@ static void __cold _credit_init_bits(size_t bits)
 #endif
 		wake_up_interruptible(&crng_init_wait);
 		kill_fasync(&fasync, SIGIO, POLL_IN);
-		pr_notice("crng init done\n");
+		/* PORT(v168) 2026-12-20: "random: crng init done" is noise on the bring-up
+		 * console — keep it at debug level (dyndbg) instead of notice. */
+		pr_debug("crng init done\n");
 		m = ratelimit_state_get_miss(&urandom_warning);
 		if (m)
 			pr_notice("%d urandom warning(s) missed due to ratelimiting\n", m);
