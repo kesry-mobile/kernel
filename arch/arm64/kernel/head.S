@@ -84,27 +84,18 @@
 	 */
 SYM_CODE_START(primary_entry)
 	/*
-	 * V168 调试（临时探针）：判断 LK 的 smc 0x82000200 跳转之后内核有没有开始执行。
-	 * 先看当前 MMU 状态：
-	 *   - MMU 关着（正常约定）：直接写物理 0x10007000 关 WDT（WDT_MODE=0x22000014）；
-	 *   - MMU 开着（ATF 带页表进来）：不碰设备寄存器（可能没映射，会 data abort），
-	 *     交给后面 early_initcall 的 mtk_wdt_early_disable 用 of_iomap 去关。
-	 * 判读：内核有执行 -> 不再 ~20 s 自动复位；内核没执行 -> 仍 ~20 s 被 WDT 复位。
-	 * x0 里是 dtb，不能碰；x9/x10 是 scratch。
+	 * V168 调试（临时探针）：内核第一条指令就把 TOPRGU WDT 关掉。
+	 * 用途：判断 LK 的 smc 0x82000200 跳转之后内核到底有没有开始执行——
+	 *   内核有执行 -> WDT 被关 -> 设备不再 ~20 s 自动复位（一直挂着）
+	 *   内核没执行 -> 仍 ~20 s 被 WDT 复位
+	 * 此时 MMU 还没开，0x10007000 直接按物理地址写；x0 里是 dtb，不能碰。
 	 */
-	mrs	x9, CurrentEL
-	cmp	x9, #CurrentEL_EL2
-	b.ne	1f
-	mrs	x9, sctlr_el2
-	b	2f
-1:	mrs	x9, sctlr_el1
-2:	tbnz	x9, #0, 3f
 	mov	x9, #0x7000
 	movk	x9, #0x1000, lsl #16
 	mov	w10, #0x22000000
 	movk	w10, #0x14
 	str	w10, [x9]
-3:
+
 	bl	record_mmu_state
 	bl	preserve_boot_args
 
