@@ -8,7 +8,9 @@
 
 #include <linux/module.h>
 #include <linux/dma-mapping.h>
+#include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include <sound/tlv.h>
 
 #include "mtk-afe-platform-driver.h"
 #include "mtk-base-afe.h"
