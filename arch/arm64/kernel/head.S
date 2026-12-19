@@ -83,6 +83,19 @@
 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
 	 */
 SYM_CODE_START(primary_entry)
+	/*
+	 * V168 调试（临时探针）：内核第一条指令就把 TOPRGU WDT 关掉。
+	 * 用途：判断 LK 的 smc 0x82000200 跳转之后内核到底有没有开始执行——
+	 *   内核有执行 -> WDT 被关 -> 设备不再 ~20 s 自动复位（一直挂着）
+	 *   内核没执行 -> 仍 ~20 s 被 WDT 复位
+	 * 此时 MMU 还没开，0x10007000 直接按物理地址写；x0 里是 dtb，不能碰。
+	 */
+	mov	x9, #0x7000
+	movk	x9, #0x1000, lsl #16
+	mov	w10, #0x22000000
+	orr	w10, w10, #0x14
+	str	w10, [x9]
+
 	bl	record_mmu_state
 	bl	preserve_boot_args
 
