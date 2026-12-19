@@ -60,7 +60,7 @@
 		linux,initrd-end = <0 RAMDISK_END>;
 
 		/*
-		 * AUTO_REBOOT=1800 (was 40) deliberately widens the observation
+		 * (was 40) deliberately widens the observation
 		 * window for the DSI panel bring-up: the static picture stays on
 		 * the panel long enough to pull dmesg before userspace is
 		 * reached.  With the watchdog armed the phone also reboots by
