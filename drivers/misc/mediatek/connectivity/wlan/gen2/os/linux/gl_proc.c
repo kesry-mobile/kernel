@@ -511,9 +511,12 @@ static ssize_t procDbgLevelWrite(struct file *file, const char *buffer, size_t c
 	if (u4CopySize >= count + 1)
 		u4CopySize = count;
 
+	if (u4CopySize >= sizeof(aucProcBuf))
+		u4CopySize = sizeof(aucProcBuf) - 1;
 	kalMemSet(aucProcBuf, 0, u4CopySize);
 
-	if (copy_from_user((void *)aucProcBuf, buffer, proc_copy_size(u4CopySize))) {
+	if (copy_from_user((void *)aucProcBuf, buffer,
+			   min_t(size_t, proc_copy_size(u4CopySize), sizeof(aucProcBuf) - 1))) {
 		kalPrint("error of copy from user\n");
 		return -EFAULT;
 	}
@@ -592,8 +595,11 @@ static ssize_t procTxDoneCfgWrite(struct file *file, const char *buffer, size_t 
 	if (u4CopySize >= count + 1)
 		u4CopySize = count;
 
+	if (u4CopySize >= sizeof(aucProcBuf))
+		u4CopySize = sizeof(aucProcBuf) - 1;
 	kalMemSet(aucProcBuf, 0, u4CopySize);
-	if (copy_from_user((void *)aucProcBuf, buffer, proc_copy_size(u4CopySize))) {
+	if (copy_from_user((void *)aucProcBuf, buffer,
+			   min_t(size_t, proc_copy_size(u4CopySize), sizeof(aucProcBuf) - 1))) {
 		kalPrint("error of copy from user\n");
 		return -EFAULT;
 	}
