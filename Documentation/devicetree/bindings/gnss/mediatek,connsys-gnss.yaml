@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/gnss/mediatek,connsys-gnss.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek CONNSYS (connectivity subsystem) GNSS receiver
+
+maintainers:
+  - Johan Hovold <johan@kernel.org>
+
+description: |
+  The GNSS receiver of MediaTek SoCs such as the MT6735 is not a device of its
+  own: it sits inside the SoC connectivity subsystem (CONNSYS) next to WiFi,
+  Bluetooth and FM and is driven over the MTK WMT/STP transport rather than over
+  a serial port.
+
+  This node describes the receiver itself.  The WMT/STP link, the subsystem's
+  power domains and the enable GPIO of the external low noise amplifier are
+  properties of the CONNSYS node, not of this one.
+
+  The node is a top-level node and not a child of the CONNSYS node because the
+  latter is not a simple-mfd and does not populate children.
+
+allOf:
+  - $ref: gnss-common.yaml#
+
+properties:
+  compatible:
+    const: mediatek,mt6735-gnss
+
+required:
+  - compatible
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    gnss {
+        compatible = "mediatek,mt6735-gnss";
+    };
+...
