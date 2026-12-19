@@ -93,7 +93,7 @@ SYM_CODE_START(primary_entry)
 	mov	x9, #0x7000
 	movk	x9, #0x1000, lsl #16
 	mov	w10, #0x22000000
-	movk	w10, #0x14
+	orr	w10, w10, #0x14
 	str	w10, [x9]
 
 	bl	record_mmu_state
