@@ -106,10 +106,13 @@
 	};
 };
 
-/* Secondary CPUs do not come up on this platform (firmware limitation). */
-/delete-node/ &cpu1;
-/delete-node/ &cpu2;
-/delete-node/ &cpu3;
+/*
+ * PORT(v168) 2026-12-20: 这里原来有 /delete-node/ &cpu1..3（"Secondary CPUs do not come
+ * up on this platform (firmware limitation)"）。现在有了 v168 的 cpu_ops
+ * （drivers/soc/mediatek/mt6735-v168-smp.c，enable-method = "mediatek,mt6735-smp"）：
+ * .cpu_prepare 在 smp_init() 之前清 ACINACTM，.cpu_boot 走 PSCI CPU_ON + SPM MTCMOS 上电。
+ * 节点保留（下面的 &cpu1..3 覆盖），失败时安全闸返回 -ENOSYS 只跑单核。
+ */
 
 &pio {
 	status = "okay";
