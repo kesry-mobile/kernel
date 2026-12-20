@@ -609,6 +609,18 @@
 &cpu2 { enable-method = "mediatek,mt6735-smp"; };
 &cpu3 { enable-method = "mediatek,mt6735-smp"; };
 
+/*
+ * PORT(v168) 2026-12-20: 四核起来之后 mtk-cpufreq probe 失败：
+ *   of: /cpus/cpu@1: Couldn't find opp node
+ *   cpu cpu0: error -ENOENT: cpu0: failed to get OPP-sharing information
+ *   mtk-cpufreq: probe ... failed with error -2
+ * 原因：cpu_opp_table 是 opp-shared 的，但 operating-points-v2 只写在 &cpu0 上。
+ * 每个 cpu 节点都要指向同一张表（opp-shared 才会被认作共享）。
+ */
+&cpu1 { operating-points-v2 = <&cpu_opp_table>; };
+&cpu2 { operating-points-v2 = <&cpu_opp_table>; };
+&cpu3 { operating-points-v2 = <&cpu_opp_table>; };
+
 &{/cpus} {
 	cpu_opp_table: opp-table {
 		compatible = "operating-points-v2";
