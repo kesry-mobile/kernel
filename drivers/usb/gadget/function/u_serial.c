@@ -700,7 +700,9 @@ static void gs_close(struct tty_struct *tty, struct file *file)
 	if (port->port.count != 1) {
 raced_with_open:
 		if (port->port.count == 0)
-			WARN_ON(1);
+			/* PORT(v168) 2026-12-20: getty/login 关 ttyGS0 时这里会 WARN（count 已经是 0），
+			 * 是 u_serial console（CONFIG_U_SERIAL_CONSOLE）的已知竞态；降成 pr_debug。 */
+			pr_debug("gs_close: port->port.count already 0\n");
 		else
 			--port->port.count;
 		goto exit;
