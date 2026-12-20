@@ -99,10 +99,14 @@
 		};
 	};
 
-	/* deliberately conservative: the first 1008 MiB only */
+	/*
+	 * 2026-12-20: 原来只声明前 1008 MiB（reg 0x3f000000，"deliberately conservative"），
+	 * 2 GB 的机器上 MemTotal 只有 892 MB。现在按实际 2 GiB 声明：0x40000000..0xbfffffff。
+	 * LK 的 framebuffer 在 0xbf330000（见下面 reserved-memory 的 lkfb，nomap），别被内核分配掉。
+	 */
 	memory@40000000 {
 		device_type = "memory";
-		reg = <0 0x40000000 0 0x3f000000>;
+		reg = <0 0x40000000 0 0x80000000>;
 	};
 };
 
@@ -538,6 +542,13 @@
  */
 / {
 	reserved-memory {
+		/* LK 留下的 framebuffer：0xbf330000，720x1280 a8r8g8b8 stride 2944 = 0xc90000 字节。
+		 * 内存扩到 2 GB 后必须 nomap，否则内核会把 LK 的画面内存分给别的。 */
+		lkfb: framebuffer@bf330000 {
+			reg = <0 0xbf330000 0 0xc90000>;
+			no-map;
+		};
+
 		ramoops@43f10000 {
 			compatible = "ramoops";
 			reg = <0 0x43f10000 0 0xe0000>;
