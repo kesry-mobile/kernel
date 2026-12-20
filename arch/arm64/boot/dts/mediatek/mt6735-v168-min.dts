@@ -101,12 +101,13 @@
 
 	/*
 	 * 2026-12-20: 原来只声明前 1008 MiB（reg 0x3f000000，"deliberately conservative"），
-	 * 2 GB 的机器上 MemTotal 只有 892 MB。现在按实际 2 GiB 声明：0x40000000..0xbfffffff。
-	 * LK 的 framebuffer 在 0xbf330000（见下面 reserved-memory 的 lkfb，nomap），别被内核分配掉。
+	 * 2 GB 的机器上 MemTotal 只有 892 MB。按厂商 device-tree（android/device-tree.tar.gz，
+	 * memory@40000000 的 reg）照抄两段：0x40000000+0x40000000 和 0x80000000+0x3f330000
+	 * —— 厂商把 0xbf330000 起的 LK framebuffer（0xc90000）排除在 memory 之外，所以这里不写它。
 	 */
 	memory@40000000 {
 		device_type = "memory";
-		reg = <0 0x40000000 0 0x80000000>;
+		reg = <0 0x40000000 0 0x40000000>, <0 0x80000000 0 0x3f330000>;
 	};
 };
 
@@ -542,11 +543,51 @@
  */
 / {
 	reserved-memory {
-		/* LK 留下的 framebuffer：0xbf330000，720x1280 a8r8g8b8 stride 2944 = 0xc90000 字节。
-		 * 内存扩到 2 GB 后必须 nomap，否则内核会把 LK 的画面内存分给别的。 */
-		lkfb: framebuffer@bf330000 {
-			reg = <0 0xbf330000 0 0xc90000>;
+		/*
+		 * 2026-12-20: 厂商 device-tree（android/device-tree.tar.gz）reserved-memory 里
+		 * 我们之前漏掉的那几个，按主线写法补上（reg 或 size+alignment+alloc-ranges 都行）：
+		 *   ram_console@43f00000 / minirdump@43ff0000 固定 reg + no-map；
+		 *   ccci_md1 / ccci_md3（modem 内存，48 MB / 11 MB，32 MB 对齐）和
+		 *   dram_r0/r1_dummy_read（各 4 KB）在厂商 dt 里是动态分配（size+alignment+alloc-ranges），
+		 *   主线 reserved-memory 支持这套属性，照抄。
+		 * 厂商 dt 里还有 atf-reserved-memory@43000000、pstore@43f10000（= 下面 ramoops）、
+		 * consys-reserve-memory —— 前两个 dtsi/本文件已有，consys 在 &consys_mem 里（WMT 驱动按
+		 * compatible "mediatek,consys-reserve-memory" 找它）。
+		 */
+		ram_console@43f00000 {
+			reg = <0 0x43f00000 0 0x10000>;
 			no-map;
+		};
+
+		minirdump@43ff0000 {
+			reg = <0 0x43ff0000 0 0x10000>;
+			no-map;
+		};
+
+		ccci_md1: reserve-memory-ccci_md1 {
+			size = <0 0x3010000>;
+			alignment = <0 0x2000000>;
+			alloc-ranges = <0 0x40000000 0 0xc0000000>;
+			no-map;
+		};
+
+		ccci_md3: reserve-memory-ccci_md3 {
+			size = <0 0xb00000>;
+			alignment = <0 0x2000000>;
+			alloc-ranges = <0 0x40000000 0 0xc0000000>;
+			no-map;
+		};
+
+		dram_r0_dummy_read {
+			size = <0 0x1000>;
+			alignment = <0 0x1000>;
+			alloc-ranges = <0 0x40000000 0 0x40000000>;
+		};
+
+		dram_r1_dummy_read {
+			size = <0 0x1000>;
+			alignment = <0 0x1000>;
+			alloc-ranges = <0 0x80000000 0 0x3f330000>;
 		};
 
 		ramoops@43f10000 {
