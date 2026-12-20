@@ -594,6 +594,18 @@
 	};
 };
 
+/*
+ * PORT(v168) 2026-12-20: 二次核用 v168 的 cpu_ops（drivers/soc/mediatek/mt6735-v168-smp.c），
+ * 不是纯 PSCI —— 厂商 mt_psci.c 的流程是「PSCI CPU_ON + SPM MTCMOS 上电」，而且
+ * 清 ACINACTM 要在 smp_prepare_cpus()（.cpu_prepare）里做，早于 smp_init()。
+ * 之前 enable-method 还是 "psci"（mt6735.dtsi 的默认）→ cpu1-3 永远起不来（lscpu 只看到 1 个 CPU）。
+ * 安全闸在 v168_cpu_boot：前置条件（ACINACTM=0、模式位 AArch64）不满足就返回 -ENOSYS，只跑单核。
+ */
+&cpu0 { enable-method = "mediatek,mt6735-smp"; };
+&cpu1 { enable-method = "mediatek,mt6735-smp"; };
+&cpu2 { enable-method = "mediatek,mt6735-smp"; };
+&cpu3 { enable-method = "mediatek,mt6735-smp"; };
+
 &{/cpus} {
 	cpu_opp_table: opp-table {
 		compatible = "operating-points-v2";
