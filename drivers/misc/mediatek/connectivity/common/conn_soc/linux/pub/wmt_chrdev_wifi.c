@@ -664,7 +664,7 @@ static void WIFI_exit(void)
 	WIFI_INFO_FUNC("%s driver removed.\n", WIFI_DRIVER_NAME);
 }
 
-#if defined(CONFIG_MTK_COMBO_WIFI)
+#if defined(CONFIG_MTK_COMBO_WIFI) || defined(CONFIG_MTK_COMBO_WIFI_MODULE)
 
 INT32 mtk_wcn_wmt_wifi_init(VOID)
 {
