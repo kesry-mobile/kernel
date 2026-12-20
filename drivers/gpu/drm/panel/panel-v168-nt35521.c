@@ -44,7 +44,9 @@
  *
  *	panel-v168-nt35521.enable=1
  */
-static bool v168_nt35521_enable;
+/* 2026-12-20: 默认打开（原来是 0，要 insmod ... enable=1）——boot-linux 没有 initramfs，
+ * 面板要内置 + 默认 probe，内核启动时才有 fbcon 把日志打到屏幕上。 */
+static bool v168_nt35521_enable = true;
 module_param_named(enable, v168_nt35521_enable, bool, 0444);
 MODULE_PARM_DESC(enable, "Probe the panel (default 0: stay out of the way)");
 #include <drm/drm_modes.h>
