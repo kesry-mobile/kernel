@@ -6866,7 +6866,9 @@ static void regulator_init_complete_work_function(struct work_struct *work)
 	 * regulators from being disabled.
 	 */
 	if (regulator_ignore_unused) {
-		pr_warn("regulator: Not disabling unused regulators\n");
+		/* PORT(v168) 2026-12-20: bring-up console noise — keep the behaviour
+		 * (cmdline regulator_ignore_unused), drop the message to debug level. */
+		pr_debug("regulator: Not disabling unused regulators\n");
 		return;
 	}
 
