@@ -86,15 +86,12 @@
 			no-map;
 		};
 
-		memory@78000000 {
-			reg = <0 0x78000000 0 0x4d00000>;
-			no-map;
-		};
-
-		memory@7e000000 {
-			reg = <0 0x7e000000 0 0x30000>;
-			no-map;
-		};
+		/*
+		 * 2026-12-20: 这里原来有 memory@78000000（78 MB）和 memory@7e000000（192 KB）两个
+		 * 固定预留，是早先从厂商内核日志里抄的位置；厂商 device-tree 里它们其实是动态分配的
+		 * （reserve-memory-ccci_md1 48 MB / ccci_md3 11 MB，size+alignment+alloc-ranges）——
+		 * 已在 mt6735-v168-min.dts 里按主线写法补上，这里删掉避免重复预留。
+		 */
 
 		consys_mem: memory@7f800000 {
 			reg = <0 0x7f800000 0 0x100000>;
