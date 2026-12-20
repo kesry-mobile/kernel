@@ -52,7 +52,10 @@ int do_wlan_drv_init(int chip_id)
 #ifdef MTK_WCN_WLAN_GEN2
 		/* WLAN driver init */
 /* A call to mtk_wcn_wlan_gen2_init is only required if wifi support is not compiled as module */
-#if defined(CONFIG_MTK_COMBO_WIFI) || defined(CONFIG_MTK_COMBO_WIFI_MODULE)
+/* 2026-12-21: 这一处不能带 _MODULE —— =m 时 wlan_gen2.ko 自己 module_init(initWlan) 做初始化，
+ * 而且 gl_init.c 只在 MTK_WCN_BUILT_IN_DRIVER 下才 EXPORT_SYMBOL(mtk_wcn_wlan_gen2_init)
+ * → 带 _MODULE 会 modpost: "mtk_wcn_wlan_gen2_init" undefined（run 50649939898 就挂在这）。 */
+#if defined(CONFIG_MTK_COMBO_WIFI)
 		ret = mtk_wcn_wlan_gen2_init();
 		WMT_DETECT_INFO_FUNC("WLAN-GEN2 driver init, ret:%d\n", ret);
 		i_ret += ret;
