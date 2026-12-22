@@ -4026,6 +4026,9 @@ WLAN_STATUS wlanQueryNicCapability(IN P_ADAPTER_T prAdapter)
 	prAdapter->rVerInfo.u2FwOwnVersion = prEventNicCapability->u2FwVersion;
 	prAdapter->rVerInfo.u2FwPeerVersion = prEventNicCapability->u2DriverVersion;
 	prAdapter->fgIsHw5GBandDisabled = (BOOLEAN) prEventNicCapability->ucHw5GBandDisabled;
+	pr_info("V168-WLAN: fw product=%04x ver=%04x hw5GDisabled=%d featureSet=0x%02x\n",
+		prEventNicCapability->u2ProductID, prEventNicCapability->u2FwVersion,
+		prEventNicCapability->ucHw5GBandDisabled, prEventNicCapability->ucFeatureSet);
 	prAdapter->fgIsEepromUsed = (BOOLEAN) prEventNicCapability->ucEepromUsed;
 	prAdapter->fgIsEfuseValid = (BOOLEAN) prEventNicCapability->ucEfuseValid;
 	prAdapter->fgIsEmbbededMacAddrValid = (BOOLEAN) prEventNicCapability->ucMacAddrValid;
@@ -4474,6 +4477,10 @@ WLAN_STATUS wlanLoadManufactureData(IN P_ADAPTER_T prAdapter, IN P_REG_INFO_T pr
 				   &(prAdapter->rVerInfo.u2Part1CfgPeerVersion),
 				   &(prAdapter->rVerInfo.u2Part2CfgOwnVersion),
 				   &(prAdapter->rVerInfo.u2Part2CfgPeerVersion));
+	pr_info("V168-WLAN: nvram avail=%d own=%x/%x peer=%x/%x\n",
+		prAdapter->prGlueInfo->fgNvramAvailable,
+		prAdapter->rVerInfo.u2Part1CfgOwnVersion, prAdapter->rVerInfo.u2Part2CfgOwnVersion,
+		prAdapter->rVerInfo.u2Part1CfgPeerVersion, prAdapter->rVerInfo.u2Part2CfgPeerVersion);
 
 #if (CFG_SW_NVRAM_VERSION_CHECK == 1)
 	/* 2026-12-22: V168 主线 rootfs 里没有 /etc/firmware/nvram/WIFI（原机 nvram 分区的 WIFI 校准文件，
@@ -4518,6 +4525,10 @@ WLAN_STATUS wlanLoadManufactureData(IN P_ADAPTER_T prAdapter, IN P_REG_INFO_T pr
 		prAdapter->fgEnable5GBand = FALSE;
         /* Workaround for supporting 5G */
         prAdapter->fgEnable5GBand = TRUE;
+	pr_info("V168-WLAN: 5G support=%d enable=%d hwDisabled=%d fgEnable5GBand=%d country=%02x%02x\n",
+		prRegInfo->ucSupport5GBand, prRegInfo->ucEnable5GBand,
+		prAdapter->fgIsHw5GBandDisabled, prAdapter->fgEnable5GBand,
+		prRegInfo->au2CountryCode[0], prRegInfo->au2CountryCode[1]);
 /*
 	DBGLOG(INIT, INFO, "NVRAM 5G Enable(%d) SW_En(%d) HW_Dis(%d)\n",
 	       prRegInfo->ucEnable5GBand, prRegInfo->ucSupport5GBand, prAdapter->fgIsHw5GBandDisabled);
