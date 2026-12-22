@@ -2184,7 +2184,8 @@ VOID aisFsmSteps(IN P_ADAPTER_T prAdapter, ENUM_AIS_STATE_T eNextState)
 				prScanReqMsg->arChnlInfoList[0].eBand = eBand;
 				prScanReqMsg->arChnlInfoList[0].ucChannelNum = ucChannel;
 			} else {
-#if 0
+/* 2026-12-22: 启用 aisFsmSetChannelInfo —— 把 cfg80211 scan_request 里的频道（含 5G）下发给固件 */
+#if 1
 				aisFsmSetChannelInfo(prAdapter, prScanReqMsg, prAisFsmInfo->eCurrentState);
 #endif
 				if (prAdapter->aePreferBand[NETWORK_TYPE_AIS_INDEX]
@@ -2204,6 +2205,26 @@ VOID aisFsmSteps(IN P_ADAPTER_T prAdapter, ENUM_AIS_STATE_T eNextState)
 					ASSERT(0);
 				}
 
+			}
+
+			/* 2026-12-22: 实机 iw dev wlan0 scan 只有 2.4G（2412-2462），虽然 phy0 已有 Band 2（5G 24 个信道）。
+			 * 固件对 SCAN_CHANNEL_FULL 只扫 2.4G → 这里把 domain 的频道表（2.4G + 5G）显式填进
+			 * arChnlInfoList 并用 SCAN_CHANNEL_SPECIFIED 下发。 */
+			if (prScanReqMsg->eScanChannel == SCAN_CHANNEL_FULL) {
+				UINT_8 ucChNum = MAXIMUM_OPERATION_CHANNEL_LIST;
+
+				kalMemZero(prScanReqMsg->arChnlInfoList, sizeof(prScanReqMsg->arChnlInfoList));
+				rlmDomainGetChnlList(prAdapter, BAND_NULL, FALSE,
+						     MAXIMUM_OPERATION_CHANNEL_LIST,
+						     &ucChNum, prScanReqMsg->arChnlInfoList);
+				pr_info("V168-WLAN: scan FULL -> SPECIFIED channels=%u\n", ucChNum);
+				if (ucChNum > 0) {
+					prScanReqMsg->ucChannelListNum = ucChNum;
+					prScanReqMsg->eScanChannel = SCAN_CHANNEL_SPECIFIED;
+				}
+			} else {
+				pr_info("V168-WLAN: scan eScanChannel=%u chnum=%u\n",
+					prScanReqMsg->eScanChannel, prScanReqMsg->ucChannelListNum);
 			}
 
 			if (prAisFsmInfo->u4ScanIELength > 0) {
@@ -2346,7 +2367,7 @@ VOID aisFsmSteps(IN P_ADAPTER_T prAdapter, ENUM_AIS_STATE_T eNextState)
 	return;
 
 }				/* end of aisFsmSteps() */
-#if 0
+#if 1
 /*----------------------------------------------------------------------------*/
 /*!
 * \brief
