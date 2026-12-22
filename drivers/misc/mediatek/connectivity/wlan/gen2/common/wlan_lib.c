@@ -4476,10 +4476,17 @@ WLAN_STATUS wlanLoadManufactureData(IN P_ADAPTER_T prAdapter, IN P_REG_INFO_T pr
 				   &(prAdapter->rVerInfo.u2Part2CfgPeerVersion));
 
 #if (CFG_SW_NVRAM_VERSION_CHECK == 1)
-	if (CFG_DRV_OWN_VERSION < prAdapter->rVerInfo.u2Part1CfgPeerVersion
-	    || CFG_DRV_OWN_VERSION < prAdapter->rVerInfo.u2Part2CfgPeerVersion
-	    || prAdapter->rVerInfo.u2Part1CfgOwnVersion <= CFG_DRV_PEER_VERSION
-	    || prAdapter->rVerInfo.u2Part2CfgOwnVersion <= CFG_DRV_PEER_VERSION) {
+	/* 2026-12-22: V168 主线 rootfs 里没有 /etc/firmware/nvram/WIFI（原机 nvram 分区的 WIFI 校准文件，
+	 * 驱动 glLoadNvram() 读不到 → fgNvramAvailable=FALSE、版本字段全是 0）→ 原来这里直接 return
+	 * WLAN_STATUS_FAILURE → 后面的 5G workaround、rlmDomainSendCmd()、wlanUpdateChannelTable() 全跳过
+	 * → fgEnable5GBand 保持 FALSE → 主 wiphy 的 bands[NL80211_BAND_5GHZ] 被置 NULL（gl_init.c:3032）
+	 * → iw list 只有 Band 1，nmtui 看不到 5G（实测 phy0=主接口只有 Band 1，phy1=P2P 有 Band 2）。
+	 * 缺 NVRAM 时跳过版本检查，继续用默认配置（5G workaround 会把 ucSupport5GBand/ucEnable5GBand 置 1）。 */
+	if (prAdapter->prGlueInfo->fgNvramAvailable &&
+	    (CFG_DRV_OWN_VERSION < prAdapter->rVerInfo.u2Part1CfgPeerVersion
+	     || CFG_DRV_OWN_VERSION < prAdapter->rVerInfo.u2Part2CfgPeerVersion
+	     || prAdapter->rVerInfo.u2Part1CfgOwnVersion <= CFG_DRV_PEER_VERSION
+	     || prAdapter->rVerInfo.u2Part2CfgOwnVersion <= CFG_DRV_PEER_VERSION)) {
 		return WLAN_STATUS_FAILURE;
 	}
 #endif
