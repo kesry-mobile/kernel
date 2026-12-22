@@ -981,6 +981,9 @@
 */
 #include "precomp.h"
 
+/* 2026-12-22: 前向声明（定义在本文件 2380 行 aisFsmSteps 之后；内核开了 -Werror=implicit-function-declaration） */
+VOID aisFsmSetChannelInfo(IN P_ADAPTER_T prAdapter, IN P_MSG_SCN_SCAN_REQ ScanReqMsg, IN ENUM_AIS_STATE_T CurrentState);
+
 /*******************************************************************************
 *                              C O N S T A N T S
 ********************************************************************************
@@ -2392,8 +2395,7 @@ VOID aisFsmSetChannelInfo(IN P_ADAPTER_T prAdapter, IN P_MSG_SCN_SCAN_REQ ScanRe
 	if ((CurrentState == AIS_STATE_SCAN) || (CurrentState == AIS_STATE_ONLINE_SCAN)) {
 		if (prAdapter->prGlueInfo->prScanRequest != NULL) {
 			scan_req_t = prAdapter->prGlueInfo->prScanRequest;
-			if ((scan_req_t != NULL) && (scan_req_t->n_channels != 0) &&
-				(scan_req_t->channels != NULL)) {
+			if ((scan_req_t != NULL) && (scan_req_t->n_channels != 0)) {
 				channel_counts = scan_req_t->n_channels;
 				DBGLOG(AIS, TRACE, "channel_counts=%d\n", channel_counts);
 
@@ -2403,15 +2405,15 @@ VOID aisFsmSetChannelInfo(IN P_ADAPTER_T prAdapter, IN P_MSG_SCN_SCAN_REQ ScanRe
 						break;
 
 					DBGLOG(AIS, TRACE, "set channel band=%d\n", channel_tmp->band);
-					if (channel_tmp->band >= IEEE80211_BAND_60GHZ) {
+					if (channel_tmp->band >= NL80211_BAND_60GHZ) {
 						j++;
 						continue;
 					}
 					if (i >= MAXIMUM_OPERATION_CHANNEL_LIST)
 						break;
-					if (channel_tmp->band == IEEE80211_BAND_2GHZ)
+					if (channel_tmp->band == NL80211_BAND_2GHZ)
 						ScanReqMsg->arChnlInfoList[i].eBand = BAND_2G4;
-					else if (channel_tmp->band == IEEE80211_BAND_5GHZ)
+					else if (channel_tmp->band == NL80211_BAND_5GHZ)
 						ScanReqMsg->arChnlInfoList[i].eBand = BAND_5G;
 
 					DBGLOG(AIS, TRACE, "set channel channel_rer =%d\n",
