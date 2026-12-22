@@ -854,7 +854,9 @@ const UINT_32 mtk_cipher_suites[5] = {
 
 /*********************************************************/
 
-#define NIC_INF_NAME    "mt6625_%d"	/* interface name */
+/* 2026-12-22: 原厂驱动默认把接口命名为 mt6625_0；Android 侧到处用 wlan0（wpa_supplicant/NM/脚本），
+ * 这里改成 wlan%d → wlan0（仅此一处定义，AP 模式 legacy%d 仅 CFG_TC1_FEATURE 用，未启用）。 */
+#define NIC_INF_NAME    "wlan%d"	/* interface name */
 #if CFG_TC1_FEATURE
 #define NIC_INF_NAME_IN_AP_MODE  "legacy%d"
 #endif
