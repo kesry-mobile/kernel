@@ -363,6 +363,15 @@ CONFIG_MTK_CQDMA=y
 CONFIG_MTK_UART_APDMA=y
 CONFIG_UDMABUF=y
 # CONFIG_VIRTIO_MENU is not set
+#
+# 2026-12-23: 打开 KVM（arm64 nVHE hypervisor，MT6737T 是 Cortex-A53 0x410fd034 → EL2 可用）。
+# 这台机器 LK → kernel 直接在 EL2 启动；/dev/kvm 出现后 qemu-system-aarch64 -enable-kvm -cpu host 可用。
+# VHOST_MENU 保持关闭（不做 vhost-net/vhost-user，手机上用不到）。
+CONFIG_VIRTUALIZATION=y
+CONFIG_KVM=y
+# CONFIG_NVHE_EL2_DEBUG is not set
+# CONFIG_PTDUMP_STAGE2_DEBUGFS is not set
+#
 # CONFIG_VHOST_MENU is not set
 # CONFIG_XEN_BALLOON is not set
 # CONFIG_XEN_DEV_EVTCHN is not set
