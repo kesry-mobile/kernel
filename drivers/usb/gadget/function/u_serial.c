@@ -159,7 +159,13 @@ static struct portmaster {
 	bool		reserved;
 } ports[MAX_U_SERIAL_PORTS];
 
-#define GS_CLOSE_TIMEOUT		15		/* seconds */
+/* PORT(v168) 2026-12-23: 15 → 1 秒。
+ * 实机 reboot 卡 15 分钟以上：systemd(PID1) 关机时 close(/dev/console = ttyGS0) → gs_close()
+ * 的 wait_event_interruptible_timeout(..., GS_CLOSE_TIMEOUT*HZ) 等 tty 写缓冲排空，而 USB ACM 主机
+ * 没在读（或者没开串口）→ 每次 close 卡满 15 秒（/proc/1/wchan = gs_close，syscall=close(12)）
+ * → 每个 unit stop 之间隔 15 秒。主机开着串口读（用户「登录一次串口」）时缓冲能排空，所以那时 reboot 正常。
+ * 1 秒足够 USB 排空，主机不在时最多卡 1 秒。 */
+#define GS_CLOSE_TIMEOUT		1		/* seconds */
 
 
 
