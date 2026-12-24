@@ -260,9 +260,15 @@ static int s6d78a0_gh9607501a_probe(struct mipi_dsi_device *dsi)
 	struct s6d78a0_gh9607501a *ctx;
 	int ret;
 
-	ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	/*
+	 * 7.3.9: drm_panel_init() is gone, panels are allocated and initialised
+	 * through devm_drm_panel_alloc() (refcounted, container returned).
+	 */
+	ctx = devm_drm_panel_alloc(dev, struct s6d78a0_gh9607501a, panel,
+				   &s6d78a0_gh9607501a_panel_funcs,
+				   DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	ctx->supplies[0].supply = "vddio";
 	ctx->supplies[1].supply = "vdd";
@@ -284,9 +290,6 @@ static int s6d78a0_gh9607501a_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
 			  MIPI_DSI_MODE_NO_EOT_PACKET |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
-
-	drm_panel_init(&ctx->panel, dev, &s6d78a0_gh9607501a_panel_funcs,
-		       DRM_MODE_CONNECTOR_DSI);
 
 	ret = drm_panel_of_backlight(&ctx->panel);
 	if (ret)
