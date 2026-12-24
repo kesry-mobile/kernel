@@ -697,7 +697,10 @@
 ********************************************************************************
 */
 #include <linux/sched/debug.h>
-#include "gl_os.h"
+#include <linux/fs_struct.h>
+#include <linux/fs.h>
+
+include "gl_os.h"
 #include "gl_wext.h"
 #include "precomp.h"
 #if defined(CONFIG_MTK_TC1_FEATURE)
@@ -800,6 +803,24 @@ static gid_t orgfsgid;
 *
 */
 /*----------------------------------------------------------------------------*/
+/*
+ * 7.3.9：上游把内核线程的路径解析根目录与 PID 1 的用户态根目录分开（kthread 的 fs->root
+ * 不随 init_pivot_root 更新，仍指着被卸载的旧 rootfs），导致在内核线程里用绝对路径
+ * filp_open("/etc/firmware/...") 报 -ENOENT。
+ * 按上游写法用 scoped_with_init_fs() 临时切到 userspace_init_fs 解析路径（内核退出该块时
+ * 自动恢复 current->fs）；打开后的 struct file 持有自己的挂载与 inode 引用，kernel_read/
+ * kernel_write 不再依赖 current->fs。
+ */
+static struct file *kal_fil_open(const char *path, int flags, umode_t mode)
+{
+	struct file *filp;
+
+	scoped_with_init_fs() {
+		filp = filp_open(path, flags, mode);
+	}
+	return filp;
+}
+
 WLAN_STATUS kalFirmwareOpen(IN P_GLUE_INFO_T prGlueInfo)
 {
 	UINT_8 aucFilePath[50];
@@ -829,12 +850,12 @@ WLAN_STATUS kalFirmwareOpen(IN P_GLUE_INFO_T prGlueInfo)
 	case WMTHWVER_MT6620_E3:
 	case WMTHWVER_MT6620_E4:
 	case WMTHWVER_MT6620_E5:
-		filp = filp_open("/etc/firmware/" CFG_FW_FILENAME, O_RDONLY, 0);
+		filp = kal_fil_open("/etc/firmware/" CFG_FW_FILENAME, O_RDONLY, 0);
 		break;
 
 	case WMTHWVER_MT6620_E6:
 	default:
-		filp = filp_open("/etc/firmware/" CFG_FW_FILENAME "_E6", O_RDONLY, 0);
+		filp = kal_fil_open("/etc/firmware/" CFG_FW_FILENAME "_E6", O_RDONLY, 0);
 		break;
 	}
 #elif defined(MT6628)
@@ -843,7 +864,7 @@ WLAN_STATUS kalFirmwareOpen(IN P_GLUE_INFO_T prGlueInfo)
 #if 0				/* new wifi ram code mechanism, waiting firmware ready, then we can enable these code */
 	kalMemZero(aucFilePath, sizeof(aucFilePath));
 	kalMemCopy(aucFilePath, "/etc/firmware/" CFG_FW_FILENAME "_AD", sizeof("/etc/firmware/" CFG_FW_FILENAME "_AD"));
-	filp = filp_open(aucFilePath, O_RDONLY, 0);
+	filp = kal_fil_open(aucFilePath, O_RDONLY, 0);
 	if (!IS_ERR(filp))
 		goto open_success;
 #endif
@@ -853,9 +874,9 @@ WLAN_STATUS kalFirmwareOpen(IN P_GLUE_INFO_T prGlueInfo)
 
 	DBGLOG(INIT, INFO, "open file: %s\n", aucFilePath);
 
-	filp = filp_open(aucFilePath, O_RDONLY, 0);
+	filp = kal_fil_open(aucFilePath, O_RDONLY, 0);
 #else
-	filp = filp_open("/etc/firmware/" CFG_FW_FILENAME, O_RDONLY, 0);
+	filp = kal_fil_open("/etc/firmware/" CFG_FW_FILENAME, O_RDONLY, 0);
 #endif
 	if (IS_ERR(filp)) {
 		DBGLOG(INIT, ERROR, "Open FW image: %s failed\n", CFG_FW_FILENAME);
@@ -3824,7 +3845,7 @@ struct file *kalFileOpen(const char *path, int flags, int rights)
 
 	//oldfs = get_fs();
 	//set_fs(get_ds());
-	filp = filp_open(path, flags, rights);
+	filp = kal_fil_open(path, flags, rights);
 	//set_fs(oldfs);
 	if (IS_ERR(filp)) {
 		err = PTR_ERR(filp);
@@ -4806,4 +4827,3 @@ INT32 __weak kalBoostCpu(UINT_32 core_num)
 	DBGLOG(SW4, WARN, "enter weak kalBoostCpu, core_num:%d\n", core_num);
 	return 0;
 }
-

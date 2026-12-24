@@ -38,6 +38,8 @@
 ********************************************************************************
 */
 
+#include <linux/fs.h>
+#include <linux/fs_struct.h>
 #include "osal_typedef.h"
 #include "osal.h"
 #include "wmt_dev.h"
@@ -1451,7 +1453,10 @@ static INT32 wmt_dev_read_file(PUINT8 pName, const PPUINT8 ppBufPtr, INT32 offse
 	}
 	*ppBufPtr = NULL;
 
-	fd = filp_open(pName, O_RDONLY, 0);
+	/* 7.3.9：kthread 的 fs->root 不随 init_pivot_root 更新，需临时用 userspace_init_fs 解析绝对路径 */
+	scoped_with_init_fs() {
+		fd = filp_open(pName, O_RDONLY, 0);
+	}
         if (IS_ERR(fd)) {
             WMT_ERR_FUNC("error code:%d\n", PTR_ERR(fd));
             return -2;
@@ -1611,7 +1616,9 @@ MTK_WCN_BOOL wmt_dev_is_file_exist(PUINT8 pFileName)
 	}
 	/* struct cred *cred = get_task_cred(current); */
 
-	fd = filp_open(pFileName, O_RDONLY, 0);
+	scoped_with_init_fs() {
+		fd = filp_open(pFileName, O_RDONLY, 0);
+	}
 	if (!fd || IS_ERR(fd) || !fd->f_op || !fd->f_op->read) {
 		WMT_ERR_FUNC("failed to open or read(%s)!(0x%p, %d, %d)\n", pFileName, fd, cred->fsuid, cred->fsgid);
 		return MTK_WCN_BOOL_FALSE;
