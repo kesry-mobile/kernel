@@ -789,10 +789,18 @@ raced_with_open:
 	if (gser && !port->suspended && gser->disconnect)
 		gser->disconnect(gser);
 
+	/*
+	 * 主机没开串口软件读 ACM 时，USB IN 端点上 QUEUE_SIZE(16) 个 TX 请求全挂
+	 * 在 write_started 里不会被完成。这时写缓冲即使等到超时也排不空，每次
+	 * 关闭还要白等 GS_CLOSE_TIMEOUT(1) 秒：systemd 关机往 /dev/console
+	 * (ttyGS0) 写几十上百条状态，每次 close 卡 1 秒就把 reboot 拖成 ~2 分钟。
+	 * 只在 TX 没有挂满（write_started < QUEUE_SIZE）时做排空等待。
+	 */
 	/* wait for circular write buffer to drain, disconnect, or at
 	 * most GS_CLOSE_TIMEOUT seconds; then discard the rest
 	 */
-	if (kfifo_len(&port->port_write_buf) > 0 && gser) {
+	if (kfifo_len(&port->port_write_buf) > 0 && gser &&
+	    port->write_started < QUEUE_SIZE) {
 		spin_unlock_irq(&port->port_lock);
 		wait_event_interruptible_timeout(port->drain_wait,
 					gs_close_flush_done(port),
@@ -837,8 +845,26 @@ static ssize_t gs_write(struct tty_struct *tty, const u8 *buf, size_t count)
 			port->port_num, tty, count);
 
 	spin_lock_irqsave(&port->port_lock, flags);
-	if (count)
+	if (count) {
+		/*
+		 * 写环形缓冲满（主机不读 ACM）时不要返回 0：n_tty_write 收到
+		 * write_room==0 / 部分写入会睡死在 write_wait 上，写 /dev/console
+		 * 直接卡死。空间不够就先丢弃最旧的未发字节腾出位置再写。
+		 */
+		unsigned int avail = kfifo_avail(&port->port_write_buf);
+		size_t drop = count > avail ? count - avail : 0;
+		u8 scratch[128];
+
+		while (drop) {
+			unsigned int n = min_t(size_t, drop, sizeof(scratch));
+
+			n = kfifo_out(&port->port_write_buf, scratch, n);
+			if (!n)
+				break;
+			drop -= n;
+		}
 		count = kfifo_in(&port->port_write_buf, buf, count);
+	}
 
 	if (port->suspended) {
 		spin_unlock_irqrestore(&port->port_lock, flags);
@@ -908,6 +934,9 @@ static unsigned int gs_write_room(struct tty_struct *tty)
 	spin_lock_irqsave(&port->port_lock, flags);
 	if (port->port_usb)
 		room = kfifo_avail(&port->port_write_buf);
+	if (!room && port->port_usb)
+		/* gs_write 会丢弃旧积压腾出空间，这里不返回 0 避免 n_tty_write 睡死 */
+		room = WRITE_BUF_SIZE;
 	spin_unlock_irqrestore(&port->port_lock, flags);
 
 	pr_vdebug("gs_write_room: (%d,%p) room=%u\n",
