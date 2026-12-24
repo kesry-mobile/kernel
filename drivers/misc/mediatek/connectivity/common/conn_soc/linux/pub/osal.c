@@ -124,7 +124,13 @@ _osal_inline_ char *osal_strcpy(char *dst, const char *src)
 
 _osal_inline_ char *osal_strncpy(char *dst, const char *src, UINT32 len)
 {
-	return strncpy(dst, src, len);
+	/*
+	 * 7.3.9 的 include/linux/string.h 删除了 strncpy()（只剩 strscpy 一族）。
+	 * 保留原签名（返回 dst）；拷贝语义按 strscpy：最多 len - 1 个字符，dst 总以 NUL 结尾
+	 * （原 strncpy 截断时不结尾，三个调用处都是往定长缓冲区拷名字）。
+	 */
+	strscpy(dst, src, len);
+	return dst;
 }
 
 _osal_inline_ char *osal_strcat(char *dst, const char *src)
