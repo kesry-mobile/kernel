@@ -16,12 +16,31 @@
 #define _WMT_GPIO_H_
 
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pinctrl/pinctrl.h>
 #include <linux/gpio.h>
 #include <linux/platform_device.h>
 #include <osal.h>
+
+/*
+ * 7.3.9 的主线移除了 include/linux/of_gpio.h 和 of_get_named_gpio()（按设备树属性查整数 GPIO
+ * 号的老接口）。这里按原语义用 fwnode 接口补一个：找到返回全局 GPIO 号，找不到返回负的错误码。
+ * 驱动只用这个号码判断「引脚在设备树里有没有定义」，之后的方向 / 读值仍走 linux/gpio.h 的
+ * 整数接口（gpio/legacy.h，7.3.9 仍在）。
+ */
+static inline int of_get_named_gpio(const struct device_node *np,
+				    const char *propname, int index)
+{
+	struct gpio_desc *desc;
+
+	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), propname, index,
+				      GPIOD_IN, propname);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+
+	return desc_to_gpio(desc);
+}
 
 /*******************************************************************************
 *                         C O M P I L E R   F L A G S
