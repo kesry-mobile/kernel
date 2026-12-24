@@ -512,7 +512,9 @@ CONFIG_FANOTIFY=y
 CONFIG_FANOTIFY_ACCESS_PERMISSIONS=y
 CONFIG_QUOTA=y
 CONFIG_AUTOFS_FS=m
-CONFIG_FUSE_FS=m
+# ROCKNIX 的 PortMaster / udevil / AppImage 要用 /dev/fuse。fuse 是 misc 设备，没有 modalias 让 udev
+# 按需加载模块，ROCKNIX 镜像里也没有地方 modprobe 它，所以内置。
+CONFIG_FUSE_FS=y
 CONFIG_CUSE=m
 CONFIG_OVERLAY_FS=y
 CONFIG_VFAT_FS=y
