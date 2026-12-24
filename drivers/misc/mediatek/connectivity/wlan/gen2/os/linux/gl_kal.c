@@ -700,7 +700,7 @@
 #include <linux/fs_struct.h>
 #include <linux/fs.h>
 
-include "gl_os.h"
+#include "gl_os.h"
 #include "gl_wext.h"
 #include "precomp.h"
 #if defined(CONFIG_MTK_TC1_FEATURE)
