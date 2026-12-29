@@ -58,6 +58,7 @@ struct usb_conn_info {
 	struct delayed_work dw_det;
 	unsigned long debounce_jiffies;
 	int force_role;
+	int fail_retries;
 
 	struct gpio_desc *id_gpiod;
 	struct gpio_desc *vbus_gpiod;
@@ -71,6 +72,9 @@ struct usb_conn_info {
 
 static int v168_force_role = V168_ROLE_AUTO;
 static struct usb_conn_info *v168_conn_info;
+
+static void usb_conn_queue_dwork(struct usb_conn_info *info,
+				 unsigned long delay);
 
 /*
  * "DEVICE" = VBUS and "HOST" = !ID, so we have:
@@ -94,6 +98,7 @@ static void usb_conn_detect_cable(struct work_struct *work)
 	struct usb_conn_info *info;
 	enum usb_role role;
 	int id = -1, vbus = -1, ret;
+	enum usb_role actual;
 
 	info = container_of(to_delayed_work(work),
 			    struct usb_conn_info, dw_det);
@@ -120,7 +125,13 @@ static void usb_conn_detect_cable(struct work_struct *work)
 	dev_dbg(info->dev, "role %s -> %s, gpios: id %d, vbus %d\n",
 		usb_role_string(info->last_role), usb_role_string(role), id, vbus);
 
-	if (!info->initial_detection && info->last_role == role) {
+	/*
+	 * V168: verify the actual role switch state too.  Cached last_role can
+	 * drift from the switch's role (or an earlier switch call failed) if
+	 * another caller or the glue changed role; never skip on a mismatch.
+	 */
+	actual = usb_role_switch_get_role(info->role_sw);
+	if (!info->initial_detection && info->last_role == role && actual == role) {
 		dev_dbg(info->dev, "repeated role: %s\n",
 			usb_role_string(role));
 		return;
@@ -132,8 +143,14 @@ static void usb_conn_detect_cable(struct work_struct *work)
 		regulator_disable(info->vbus);
 
 	ret = usb_role_switch_set_role(info->role_sw, role);
-	if (ret)
+	if (ret) {
 		dev_err(info->dev, "failed to set role: %d\n", ret);
+		/* Do not cache a failed switch; retry up to 5 times with backoff. */
+		if (info->fail_retries++ < 5)
+			usb_conn_queue_dwork(info, msecs_to_jiffies(250));
+		return;
+	}
+	info->fail_retries = 0;
 
 	if (role == USB_ROLE_HOST && info->vbus) {
 		ret = regulator_enable(info->vbus);
@@ -173,6 +190,7 @@ static int usb_conn_force_role_set(const char *val,
 	v168_force_role = mode;
 	if (v168_conn_info) {
 		v168_conn_info->force_role = mode;
+		v168_conn_info->fail_retries = 0;
 		mod_delayed_work(system_power_efficient_wq,
 				 &v168_conn_info->dw_det, 0);
 	}

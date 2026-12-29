@@ -274,11 +274,31 @@ static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 	struct musb *musb = glue->musb;
 	u8 devctl = readb(musb->mregs + MUSB_DEVCTL);
 	enum usb_role new_role;
-	bool leaving_host = (glue->role == USB_ROLE_HOST);
+	bool leaving_host = (glue->role == USB_ROLE_HOST) ||
+			    (devctl & MUSB_DEVCTL_HM);
 	bool rearm_device = false;
 
-	if (role == glue->role)
-		return 0;
+	if (role == glue->role) {
+		if (role == USB_ROLE_HOST) {
+			/*
+			 * V168: host role cached, but host_work never latched
+			 * HM and is no longer pending -> re-run host work so
+			 * hardware really enters host mode.
+			 */
+			if (delayed_work_pending(&glue->host_work) ||
+			    (devctl & MUSB_DEVCTL_HM))
+				return 0;
+			dev_info(glue->dev, "host role cached without HM, restarting host work\n");
+		} else if (role != USB_ROLE_DEVICE || !(devctl & MUSB_DEVCTL_HM)) {
+			return 0;
+		} else {
+			/*
+			 * Device role cached, yet hardware still has HM set:
+			 * do not skip, actually switch out of host mode.
+			 */
+			dev_info(glue->dev, "device role cached while HM set, re-applying device switch\n");
+		}
+	}
 
 	switch (role) {
 	case USB_ROLE_HOST:
