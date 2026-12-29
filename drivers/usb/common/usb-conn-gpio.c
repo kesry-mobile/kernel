@@ -32,22 +32,21 @@ static DEFINE_IDA(usb_conn_ida);
 	(IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT)
 
 /*
- * V168: userspace role override and periodic ID polling.
+ * V168: userspace USB role override.
  *
  * force_role (module parameter, 0644):
  *   auto   - follow the ID/VBUS pins as before (default)
  *   host   - force USB host role and enable the 5 V VBUS boost regulator
  *   device - force USB device role and disable the boost
  *
- * The connector's ID GPIO is a plain GPIO input with a pull-up, so the
- * pull-up may only be applied after this driver probes.  Poll the pins every
- * V168_AUTO_POLL_MS while in auto mode so a wrong first read corrects itself
- * and hot-plugging an OTG adapter always switches the role.
+ * Auto mode stays event driven: the ID/VBUS GPIO interrupts call
+ * usb_conn_detect_cable(), which switches the role and enables/disables the
+ * 5 V boost regulator.  (The ID pull-up is configured by the connector's
+ * pinctrl before this driver probes, see mt6735-v168-min.dts.)
  */
 #define V168_ROLE_AUTO		0
 #define V168_ROLE_HOST		1
 #define V168_ROLE_DEVICE	2
-#define V168_AUTO_POLL_MS	500
 
 struct usb_conn_info {
 	struct device *dev;
@@ -71,9 +70,6 @@ struct usb_conn_info {
 
 static int v168_force_role = V168_ROLE_AUTO;
 static struct usb_conn_info *v168_conn_info;
-
-static void usb_conn_queue_dwork(struct usb_conn_info *info,
-				 unsigned long delay);
 
 /*
  * "DEVICE" = VBUS and "HOST" = !ID, so we have:
@@ -124,9 +120,8 @@ static void usb_conn_detect_cable(struct work_struct *work)
 		usb_role_string(info->last_role), usb_role_string(role), id, vbus);
 
 	if (!info->initial_detection && info->last_role == role) {
-		if (info->force_role == V168_ROLE_AUTO)
-			usb_conn_queue_dwork(info,
-					     msecs_to_jiffies(V168_AUTO_POLL_MS));
+		dev_dbg(info->dev, "repeated role: %s\n",
+			usb_role_string(role));
 		return;
 	}
 
@@ -152,10 +147,6 @@ static void usb_conn_detect_cable(struct work_struct *work)
 			str_enabled_disabled(regulator_is_enabled(info->vbus)));
 
 	power_supply_changed(info->charger);
-
-	if (info->force_role == V168_ROLE_AUTO)
-		usb_conn_queue_dwork(info,
-				     msecs_to_jiffies(V168_AUTO_POLL_MS));
 }
 
 static void usb_conn_queue_dwork(struct usb_conn_info *info,

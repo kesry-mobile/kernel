@@ -267,17 +267,15 @@
  * mt8390-genio-common.dtsi "usb_default_pins").
  */
 &pio {
-	usb_otg_pins: usb-otg-pins {
-		id-pins {
-			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
-			input-enable;
-			bias-pull-up;
-		};
+	usb_otg_id_pins: usb-otg-id-pins {
+		pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
+		input-enable;
+		bias-pull-up;
+	};
 
-		vbus-pins {
-			pinmux = <PINMUX_GPIO83__FUNC_USB_DRVVBUS>;
-			output-high;
-		};
+	usb_otg_vbus_pins: usb-otg-vbus-pins {
+		pinmux = <PINMUX_GPIO83__FUNC_USB_DRVVBUS>;
+		output-high;
 	};
 };
 
@@ -294,12 +292,23 @@
 	usb-role-switch;
 
 	pinctrl-names = "default";
-	pinctrl-0 = <&usb_otg_pins>;
+	pinctrl-0 = <&usb_otg_vbus_pins>;
 
 	usb_con: usb-connector {
 		compatible = "gpio-usb-b-connector", "usb-b-connector";
 		label = "micro-B";
 		type = "micro";
+		/*
+		 * V168: the ID pin's pull-up must be in place before
+		 * usb-conn-gpio probes, otherwise the initial detection can
+		 * sample a floating/low ID and select host mode (which cuts
+		 * the charger's VIN path).  Keeping the ID pinctrl on the
+		 * connector device makes the driver core apply it right
+		 * before usb-conn-gpio's probe; hot-plugging is handled by
+		 * the ID GPIO interrupt, not by polling.
+		 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&usb_otg_id_pins>;
 		id-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
 		vbus-supply = <&ncp1854_otg>;
 	};
