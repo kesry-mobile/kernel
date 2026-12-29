@@ -161,11 +161,11 @@ static int usb_conn_force_role_set(const char *val,
 {
 	int mode;
 
-	if (!strcmp(val, "auto") || !strcmp(val, "0"))
+	if (sysfs_streq(val, "auto") || sysfs_streq(val, "0"))
 		mode = V168_ROLE_AUTO;
-	else if (!strcmp(val, "host") || !strcmp(val, "1"))
+	else if (sysfs_streq(val, "host") || sysfs_streq(val, "1"))
 		mode = V168_ROLE_HOST;
-	else if (!strcmp(val, "device") || !strcmp(val, "2"))
+	else if (sysfs_streq(val, "device") || sysfs_streq(val, "2"))
 		mode = V168_ROLE_DEVICE;
 	else
 		return -EINVAL;
@@ -389,6 +389,9 @@ static void usb_conn_remove(struct platform_device *pdev)
 {
 	struct usb_conn_info *info = platform_get_drvdata(pdev);
 
+	if (v168_conn_info == info)
+		v168_conn_info = NULL;
+
 	cancel_delayed_work_sync(&info->dw_det);
 
 	if (info->charger)
@@ -396,9 +399,6 @@ static void usb_conn_remove(struct platform_device *pdev)
 
 	if (info->last_role == USB_ROLE_HOST && info->vbus)
 		regulator_disable(info->vbus);
-
-	if (v168_conn_info == info)
-		v168_conn_info = NULL;
 
 	usb_role_switch_put(info->role_sw);
 }
