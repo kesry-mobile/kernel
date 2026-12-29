@@ -31,6 +31,24 @@ static DEFINE_IDA(usb_conn_ida);
 #define USB_CONN_IRQF	\
 	(IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT)
 
+/*
+ * V168: userspace role override and periodic ID polling.
+ *
+ * force_role (module parameter, 0644):
+ *   auto   - follow the ID/VBUS pins as before (default)
+ *   host   - force USB host role and enable the 5 V VBUS boost regulator
+ *   device - force USB device role and disable the boost
+ *
+ * The connector's ID GPIO is a plain GPIO input with a pull-up, so the
+ * pull-up may only be applied after this driver probes.  Poll the pins every
+ * V168_AUTO_POLL_MS while in auto mode so a wrong first read corrects itself
+ * and hot-plugging an OTG adapter always switches the role.
+ */
+#define V168_ROLE_AUTO		0
+#define V168_ROLE_HOST		1
+#define V168_ROLE_DEVICE	2
+#define V168_AUTO_POLL_MS	500
+
 struct usb_conn_info {
 	struct device *dev;
 	int conn_id; /* store the IDA-allocated ID */
@@ -39,6 +57,7 @@ struct usb_conn_info {
 	struct regulator *vbus;
 	struct delayed_work dw_det;
 	unsigned long debounce_jiffies;
+	int force_role;
 
 	struct gpio_desc *id_gpiod;
 	struct gpio_desc *vbus_gpiod;
@@ -49,6 +68,12 @@ struct usb_conn_info {
 	struct power_supply *charger;
 	bool initial_detection;
 };
+
+static int v168_force_role = V168_ROLE_AUTO;
+static struct usb_conn_info *v168_conn_info;
+
+static void usb_conn_queue_dwork(struct usb_conn_info *info,
+				 unsigned long delay);
 
 /*
  * "DEVICE" = VBUS and "HOST" = !ID, so we have:
@@ -71,29 +96,37 @@ static void usb_conn_detect_cable(struct work_struct *work)
 {
 	struct usb_conn_info *info;
 	enum usb_role role;
-	int id, vbus, ret;
+	int id = -1, vbus = -1, ret;
 
 	info = container_of(to_delayed_work(work),
 			    struct usb_conn_info, dw_det);
 
-	/* check ID and VBUS */
-	id = info->id_gpiod ?
-		gpiod_get_value_cansleep(info->id_gpiod) : 1;
-	vbus = info->vbus_gpiod ?
-		gpiod_get_value_cansleep(info->vbus_gpiod) : id;
-
-	if (!id)
+	if (info->force_role == V168_ROLE_HOST)
 		role = USB_ROLE_HOST;
-	else if (vbus)
+	else if (info->force_role == V168_ROLE_DEVICE)
 		role = USB_ROLE_DEVICE;
-	else
-		role = USB_ROLE_NONE;
+	else {
+		/* check ID and VBUS */
+		id = info->id_gpiod ?
+			gpiod_get_value_cansleep(info->id_gpiod) : 1;
+		vbus = info->vbus_gpiod ?
+			gpiod_get_value_cansleep(info->vbus_gpiod) : id;
+
+		if (!id)
+			role = USB_ROLE_HOST;
+		else if (vbus)
+			role = USB_ROLE_DEVICE;
+		else
+			role = USB_ROLE_NONE;
+	}
 
 	dev_dbg(info->dev, "role %s -> %s, gpios: id %d, vbus %d\n",
 		usb_role_string(info->last_role), usb_role_string(role), id, vbus);
 
 	if (!info->initial_detection && info->last_role == role) {
-		dev_warn(info->dev, "repeated role: %s\n", usb_role_string(role));
+		if (info->force_role == V168_ROLE_AUTO)
+			usb_conn_queue_dwork(info,
+					     msecs_to_jiffies(V168_AUTO_POLL_MS));
 		return;
 	}
 
@@ -119,6 +152,10 @@ static void usb_conn_detect_cable(struct work_struct *work)
 			str_enabled_disabled(regulator_is_enabled(info->vbus)));
 
 	power_supply_changed(info->charger);
+
+	if (info->force_role == V168_ROLE_AUTO)
+		usb_conn_queue_dwork(info,
+				     msecs_to_jiffies(V168_AUTO_POLL_MS));
 }
 
 static void usb_conn_queue_dwork(struct usb_conn_info *info,
@@ -126,6 +163,70 @@ static void usb_conn_queue_dwork(struct usb_conn_info *info,
 {
 	queue_delayed_work(system_power_efficient_wq, &info->dw_det, delay);
 }
+
+static int usb_conn_force_role_set(const char *val,
+				   const struct kernel_param *kp)
+{
+	int mode;
+
+	if (!strcmp(val, "auto") || !strcmp(val, "0"))
+		mode = V168_ROLE_AUTO;
+	else if (!strcmp(val, "host") || !strcmp(val, "1"))
+		mode = V168_ROLE_HOST;
+	else if (!strcmp(val, "device") || !strcmp(val, "2"))
+		mode = V168_ROLE_DEVICE;
+	else
+		return -EINVAL;
+
+	v168_force_role = mode;
+	if (v168_conn_info) {
+		v168_conn_info->force_role = mode;
+		mod_delayed_work(system_power_efficient_wq,
+				 &v168_conn_info->dw_det, 0);
+	}
+
+	return 0;
+}
+
+static int usb_conn_force_role_get(char *buf, const struct kernel_param *kp)
+{
+	int mode = v168_conn_info ? v168_conn_info->force_role : v168_force_role;
+	const char *s = "auto";
+
+	if (mode == V168_ROLE_HOST)
+		s = "host";
+	else if (mode == V168_ROLE_DEVICE)
+		s = "device";
+
+	return sysfs_emit(buf, "%s\n", s);
+}
+
+static const struct kernel_param_ops usb_conn_force_role_ops = {
+	.set = usb_conn_force_role_set,
+	.get = usb_conn_force_role_get,
+};
+
+module_param_cb(force_role, &usb_conn_force_role_ops, NULL, 0644);
+MODULE_PARM_DESC(force_role,
+		 "V168: force USB role: auto (default), host, device");
+
+static int usb_conn_id_level_get(char *buf, const struct kernel_param *kp)
+{
+	int level = -1;
+
+	if (v168_conn_info && v168_conn_info->id_gpiod)
+		level = gpiod_get_value_cansleep(v168_conn_info->id_gpiod);
+
+	return sysfs_emit(buf, "%d\n", level);
+}
+
+static const struct kernel_param_ops usb_conn_id_level_ops = {
+	.get = usb_conn_id_level_get,
+};
+
+module_param_cb(id_level, &usb_conn_id_level_ops, NULL, 0444);
+MODULE_PARM_DESC(id_level,
+		 "V168: ID GPIO logical level (1 = normal cable/device, 0 = OTG adapter)");
 
 static irqreturn_t usb_conn_isr(int irq, void *dev_id)
 {
@@ -200,6 +301,8 @@ static int usb_conn_probe(struct platform_device *pdev)
 	info = devm_kzalloc(dev, sizeof(*info), GFP_KERNEL);
 	if (!info)
 		return -ENOMEM;
+
+	info->force_role = v168_force_role;
 
 	info->dev = dev;
 	info->id_gpiod = devm_gpiod_get_optional(dev, "id", GPIOD_IN);
@@ -281,6 +384,8 @@ static int usb_conn_probe(struct platform_device *pdev)
 	info->initial_detection = true;
 	usb_conn_queue_dwork(info, 0);
 
+	v168_conn_info = info;
+
 	return 0;
 
 put_role_sw:
@@ -299,6 +404,9 @@ static void usb_conn_remove(struct platform_device *pdev)
 
 	if (info->last_role == USB_ROLE_HOST && info->vbus)
 		regulator_disable(info->vbus);
+
+	if (v168_conn_info == info)
+		v168_conn_info = NULL;
 
 	usb_role_switch_put(info->role_sw);
 }
