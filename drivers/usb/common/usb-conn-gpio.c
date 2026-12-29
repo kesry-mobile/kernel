@@ -19,6 +19,7 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regulator/consumer.h>
+#include <linux/string.h>
 #include <linux/string_choices.h>
 #include <linux/usb/role.h>
 #include <linux/idr.h>
