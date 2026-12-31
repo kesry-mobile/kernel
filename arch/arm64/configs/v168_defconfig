@@ -232,6 +232,12 @@ CONFIG_INPUT_UINPUT=y
 CONFIG_INPUT_JOYDEV=y
 CONFIG_INPUT_JOYSTICK=y
 CONFIG_JOYSTICK_XPAD=m
+# 2027-01-01：ROCKNIX 手柄排查——Windows XUSB 在连接时先发 LED/震动输出报告；
+#   本机这款克隆 360 手柄（ShanWan Q34, 045e:028e）只有收到这些报告后才开始上报输入。
+#   FF 让 xpad 能发震动包、LEDS 让 xpad 能在 probe 时点灯（xpad_send_360_startup 里两包都发）；
+#   见 drivers/input/joystick/xpad.c 的 ROUND 208。
+CONFIG_JOYSTICK_XPAD_FF=y
+CONFIG_JOYSTICK_XPAD_LEDS=y
 CONFIG_INPUT_FF_MEMLESS=y
 CONFIG_HID=y
 CONFIG_HIDRAW=y

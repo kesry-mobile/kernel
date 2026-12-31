@@ -1798,6 +1798,54 @@ static int xpad_led_probe(struct usb_xpad *xpad) { return 0; }
 static void xpad_led_disconnect(struct usb_xpad *xpad) { }
 #endif
 
+/*
+ * ROUND 208: some Xbox 360 clone controllers enumerate and answer control
+ * transfers, but NAK the interrupt IN endpoint forever until the host sends
+ * the two output reports the Windows XUSB driver sends at startup: a steady
+ * player-1 LED command and an idle rumble report.  Measured on the V168
+ * ShanWan Q34 (045e:028e): without them the host polls EP1 IN every 1 ms and
+ * not a single report ever arrives (REQPKT stays set, no interrupt, evdev
+ * stays silent); with them the pad reports buttons normally.  Real
+ * controllers simply ignore these harmless reports.
+ *
+ * Needs both output packet slots (FF + LEDS) so it is compiled out otherwise.
+ */
+#if defined(CONFIG_JOYSTICK_XPAD_FF) && defined(CONFIG_JOYSTICK_XPAD_LEDS)
+static void xpad_send_360_startup(struct usb_xpad *xpad)
+{
+	struct xpad_output_packet *packet;
+
+	guard(spinlock_irqsave)(&xpad->odata_lock);
+
+	/* idle rumble report: 00 08 00 00 00 00 00 00 */
+	packet = &xpad->out_packets[XPAD_OUT_FF_IDX];
+	packet->data[0] = 0x00;
+	packet->data[1] = 0x08;
+	packet->data[2] = 0x00;
+	packet->data[3] = 0x00;	/* left actuator */
+	packet->data[4] = 0x00;	/* right actuator */
+	packet->data[5] = 0x00;
+	packet->data[6] = 0x00;
+	packet->data[7] = 0x00;
+	packet->len = 8;
+	packet->pending = true;
+
+	/* LED command 6: steady, player 1: 01 03 06 */
+	packet = &xpad->out_packets[XPAD_OUT_LED_IDX];
+	packet->data[0] = 0x01;
+	packet->data[1] = 0x03;
+	packet->data[2] = 0x06;
+	packet->len = 3;
+	packet->pending = true;
+
+	/* LED first, then the idle rumble report. */
+	xpad->last_out_packet = XPAD_OUT_FF_IDX;
+	xpad_try_sending_next_out_packet(xpad);
+}
+#else
+static void xpad_send_360_startup(struct usb_xpad *xpad) { }
+#endif
+
 static int xpad_start_input(struct usb_xpad *xpad)
 {
 	int error;
@@ -1832,6 +1880,9 @@ static int xpad_start_input(struct usb_xpad *xpad)
 			dev_warn(&xpad->dev->dev,
 				 "unable to receive magic message: %d\n",
 				 error);
+
+		/* ROUND 208: wake clones that wait for the XUSB startup reports. */
+		xpad_send_360_startup(xpad);
 	}
 
 	return 0;
