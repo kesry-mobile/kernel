@@ -464,6 +464,17 @@ static int ncp1854_otg_enable(struct regulator_dev *rdev)
 	mutex_lock(&chg->lock);
 	chg->otg_active = true;
 	chg->otg_used = true;
+	/*
+	 * ROUND 207: from now on VBUS is the 5 V we generate ourselves, so
+	 * drop whatever charger state was latched before and make the next
+	 * rising edge classify a real cable again.  Without this the PMIC
+	 * CHRDET pin and the chip's VIN_SNS saw our own boost as a charger
+	 * ("charger plugged in" / port dcp mid host session).
+	 */
+	chg->vbus = false;
+	chg->vbus_since = 0;
+	chg->port_type = NCP1854_PORT_UNKNOWN;
+	chg->enum_trusted = false;
 	ret = ncp1854_charge_enable(chg, false);
 	if (ret) {
 		chg->otg_active = false;
@@ -919,6 +930,43 @@ static enum power_supply_property ncp1854_props[] = {
  */
 #define NCP1854_RECOVER_MAX_ATTEMPTS	8
 
+/*
+ * ROUND 207: bring the reverse boost back without leaving host mode.
+ *
+ * The chip latches OTG_FAULT when its 5 V output glitches (typically: the
+ * downstream device is unplugged, or is plugged and pulls the rail down) and
+ * stays there until OTG_EN sees a new edge.  The repair path below cannot be
+ * used for this: it clears OTG_EN and arms the charger instead, which is the
+ * opposite of what a host-mode port needs.  First try the documented OTG_EN
+ * 0 -> 1 edge; if the latch survives it, reset the chip like the exit path in
+ * ncp1854_otg_disable() does and re-enter OTG mode.
+ */
+static void ncp1854_rearm_otg_boost(struct ncp1854_charger *chg, unsigned int attempt)
+{
+	unsigned int status = 0;
+
+	mutex_lock(&chg->lock);
+	ncp1854_set_bits(chg, NCP1854_CTRL1, CTRL1_OTG_EN, 0);
+	usleep_range(2000, 3000);
+	if (attempt > 1) {
+		regmap_write(chg->regmap, NCP1854_CTRL1, CTRL1_REG_RST);
+		usleep_range(2000, 3000);
+		chg->charge_enabled = false;
+		chg->vbus = false;
+		chg->port_type = NCP1854_PORT_UNKNOWN;
+		chg->enum_trusted = false;
+		ncp1854_hw_init(chg);
+		usleep_range(2000, 3000);
+	}
+	ncp1854_set_bits(chg, NCP1854_CTRL1, CTRL1_OTG_EN, CTRL1_OTG_EN);
+	regmap_read(chg->regmap, NCP1854_STATUS, &status);
+	chg->state = (status & STATUS_STATE_MASK) >> STATUS_STATE_SHIFT;
+	mutex_unlock(&chg->lock);
+
+	dev_info(chg->dev, "OTG boost re-armed (attempt %u): state %s (status %#x)\n",
+		 attempt, ncp1854_state_names[chg->state], status);
+}
+
 static void ncp1854_check_and_recover(struct ncp1854_charger *chg)
 {
 	unsigned int status = 0, ch1 = 0, ch2 = 0, bst = 0, vin = 0;
@@ -933,6 +981,51 @@ static void ncp1854_check_and_recover(struct ncp1854_charger *chg)
 	mutex_unlock(&chg->lock);
 
 	vbus = chg->vbus;	/* ROUND 199: PMIC CHRDET, refreshed by update_port() */
+
+	/*
+	 * ROUND 207: while the reverse boost is on, the boost is the only 5 V
+	 * source for the downstream device, and the charger state machine is
+	 * not running.  Measured on k419: unplugging a device made the chip
+	 * latch OTG_FAULT, "charger unplugged" fired on the phantom CHRDET
+	 * drop, and 8 "repairs" cleared OTG_EN while the regulator core still
+	 * believed the boost was enabled - the next device could not even
+	 * enumerate until the role was cycled.  So while boosting, the only
+	 * "repair" is to keep the boost running.
+	 */
+	if (chg->otg_active) {
+		if (state == NCP1854_STATE_OTG_SETUP ||
+		    state == NCP1854_STATE_OTG_UNCONF ||
+		    state == NCP1854_STATE_OTG_CONF) {
+			if (chg->recover_attempts) {
+				dev_info(chg->dev,
+					 "OTG boost healthy again after %u re-arm(s)\n",
+					 chg->recover_attempts);
+				chg->recover_attempts = 0;
+				chg->recover_delay_ms = 0;
+			}
+			chg->fault_logged = false;
+			return;
+		}
+
+		if (chg->recover_attempts >= NCP1854_RECOVER_MAX_ATTEMPTS) {
+			if (!chg->fault_logged) {
+				chg->fault_logged = true;
+				dev_err(chg->dev,
+					"OTG boost still not running (%s) after %u re-arms, leaving it alone until the next plug event\n",
+					ncp1854_state_names[state],
+					NCP1854_RECOVER_MAX_ATTEMPTS);
+			}
+			return;
+		}
+
+		if (!chg->recover_attempts)
+			dev_warn(chg->dev,
+				 "OTG boost not running (state %s, vin %#x) -> re-arming\n",
+				 ncp1854_state_names[state], vin);
+		chg->recover_attempts++;
+		ncp1854_rearm_otg_boost(chg, chg->recover_attempts);
+		return;
+	}
 
 	/*
 	 * ROUND 200b: a latched "full" keeps the chip off on purpose (vendor
@@ -1018,7 +1111,7 @@ static void ncp1854_converge_after_otg(struct ncp1854_charger *chg)
 	unsigned int status = 0;
 	u8 state;
 
-	if (!chg->otg_used)
+	if (!chg->otg_used || chg->otg_active)
 		return;
 
 	if (regmap_read(chg->regmap, NCP1854_STATUS, &status))
@@ -1117,6 +1210,25 @@ static void ncp1854_update_port(struct ncp1854_charger *chg)
 	unsigned int vin = 0;
 	bool vbus, enumerated = false;
 	int ret;
+
+	/*
+	 * ROUND 207: while the reverse boost is on, VBUS is our own 5 V.
+	 * CHRDET (and the chip's VIN_SNS) see it, which used to be latched as
+	 * "charger plugged in" and classified as a DCP in the middle of a host
+	 * session; when the downstream device was removed CHRDET dropped and
+	 * "charger unplugged" fired on a port that was never charging.  A
+	 * boosting port has no charger, so leave the charger state alone.
+	 */
+	if (chg->otg_active) {
+		if (chg->vbus) {
+			chg->vbus = false;
+			chg->vbus_since = 0;
+			chg->port_type = NCP1854_PORT_UNKNOWN;
+			chg->enum_trusted = false;
+			power_supply_changed(chg->psy);
+		}
+		return;
+	}
 
 	/* ROUND 199: PMIC CHRDET is authoritative (vendor parity). */
 	vbus = ncp1854_vbus_present(chg, &vin);
@@ -1303,6 +1415,10 @@ static void ncp1854_update_full(struct ncp1854_charger *chg)
 	int cur = ncp1854_read_batt_current(chg);
 	bool at_cv, done;
 
+	/* ROUND 207: boosting is not charging; keep the full latch as it was. */
+	if (chg->otg_active)
+		return;
+
 	if (!chg->vbus) {
 		if (chg->full_latched)
 			dev_info(chg->dev, "charger unplugged, full latch cleared\n");
@@ -1412,7 +1528,10 @@ static void ncp1854_poll_work(struct work_struct *work)
 	ncp1854_update_weak_cv(chg);
 
 	/* Poll quickly while classifying or repairing, slowly when all is well. */
-	if (chg->vbus && chg->port_type == NCP1854_PORT_UNKNOWN)
+	if (chg->otg_active)
+		/* ROUND 207: watch the boost latch while the port is host. */
+		interval_ms = 1000;
+	else if (chg->vbus && chg->port_type == NCP1854_PORT_UNKNOWN)
 		interval_ms = 250;
 	else if (chg->vbus)
 		/* ROUND 202: 500 ms so a quick cable swap is actually seen. */
